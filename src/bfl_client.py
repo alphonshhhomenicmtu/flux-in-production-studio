@@ -1,19 +1,117 @@
-"""Black Forest Labs (BFL) FLUX API client with deterministic offline mock mode."""
+"""Black Forest Labs (BFL) FLUX API client with async polling, reference chaining, credit-cap ledger, and offline mock mode."""
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import struct
 import time
-from typing import Any
+from typing import Any, Callable
+from urllib import error as urlerror
 from urllib import request as urlrequest
 import zlib
 
-from src.storyboard import CharacterRef, ShotSpec
+from src.storyboard import CharacterRef, FluxModel, ShotSpec
+
+
+MODEL_COST_USD: dict[str, float] = {
+    FluxModel.FLUX_PRO_1_1_ULTRA.value: 0.06,
+    FluxModel.FLUX_KONTEXT_PRO.value: 0.04,
+    FluxModel.FLUX_2_PRO.value: 0.05,
+    FluxModel.FLUX_3_VIDEO.value: 0.50,
+}
+
+
+def estimate_shot_cost_usd(model: FluxModel | str) -> float:
+    """Return estimated USD cost for a single BFL FLUX API generation call."""
+    key = model.value if isinstance(model, FluxModel) else str(model)
+    return MODEL_COST_USD.get(key, 0.05)
+
+
+class CreditCapExceededError(RuntimeError):
+    """Raised when a BFL generation call would exceed the configured USD credit cap."""
+
+
+@dataclass
+class CreditCapLedger:
+    """Append-only JSONL cost ledger enforcing a hard USD budget cap."""
+
+    ledger_path: Path
+    max_usd: float = 250.0
+    _entries: list[dict[str, Any]] = field(default_factory=list, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.max_usd < 0:
+            raise ValueError(f"max_usd must be >= 0, got {self.max_usd}")
+        if self.ledger_path.exists():
+            for line in self.ledger_path.read_text(encoding="utf-8").splitlines():
+                stripped = line.strip()
+                if stripped:
+                    self._entries.append(json.loads(stripped))
+
+    @property
+    def entries(self) -> list[dict[str, Any]]:
+        """Return a shallow copy of recorded ledger entries."""
+        return list(self._entries)
+
+    @property
+    def total_spent_usd(self) -> float:
+        """Return cumulative recorded spend in USD."""
+        return round(sum(float(e.get("estimated_cost_usd", 0.0)) for e in self._entries), 6)
+
+    @property
+    def remaining_usd(self) -> float:
+        """Return remaining budget in USD."""
+        return round(max(0.0, self.max_usd - self.total_spent_usd), 6)
+
+    def can_afford(self, estimated_cost_usd: float) -> bool:
+        """Return True if adding estimated_cost_usd stays within max_usd."""
+        return (self.total_spent_usd + estimated_cost_usd) <= (self.max_usd + 1e-9)
+
+    def assert_within_budget(self, shot_id: str, model: str, estimated_cost_usd: float) -> None:
+        """Raise CreditCapExceededError if the planned call would exceed max_usd."""
+        if not self.can_afford(estimated_cost_usd):
+            projected = round(self.total_spent_usd + estimated_cost_usd, 4)
+            raise CreditCapExceededError(
+                f"Credit cap exceeded for shot '{shot_id}' ({model}): "
+                f"spent=${self.total_spent_usd:.4f} + call=${estimated_cost_usd:.4f} = "
+                f"${projected:.4f} > max_usd=${self.max_usd:.4f}"
+            )
+
+    def record(
+        self,
+        shot_id: str,
+        model: str,
+        request_id: str,
+        seed: int,
+        estimated_cost_usd: float,
+        mocked: bool,
+        status: str = "Ready",
+    ) -> dict[str, Any]:
+        """Append a generation cost entry to the JSONL ledger."""
+        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        cumulative = round(self.total_spent_usd + estimated_cost_usd, 6)
+        entry = {
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "shot_id": shot_id,
+            "model": model,
+            "request_id": request_id,
+            "seed": seed,
+            "estimated_cost_usd": round(estimated_cost_usd, 6),
+            "cumulative_usd": cumulative,
+            "max_usd": self.max_usd,
+            "mocked": mocked,
+            "status": status,
+        }
+        self._entries.append(entry)
+        with self.ledger_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry) + "\n")
+        return entry
 
 
 @dataclass(frozen=True)
@@ -23,8 +121,12 @@ class BFLConfig:
     api_key_env: str = "BFL_API_KEY"
     base_url: str = "https://api.bfl.ai"
     poll_interval_sec: float = 2.0
+    max_poll_interval_sec: float = 16.0
+    backoff_factor: float = 1.5
     timeout_sec: float = 180.0
+    max_retries: int = 3
     mock_mode: bool = False
+    charge_mock_budget: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,6 +142,8 @@ class GenerationResult:
     height: int
     seed: int
     mocked: bool
+    estimated_cost_usd: float = 0.0
+    reference_chained_from: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -84,10 +188,17 @@ def write_solid_png(
 
 
 class BFLClient:
-    """Client for Black Forest Labs FLUX API with $0 deterministic offline mock."""
+    """Client for Black Forest Labs FLUX API with $0 deterministic offline mock and credit cap."""
 
-    def __init__(self, config: BFLConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: BFLConfig | None = None,
+        ledger: CreditCapLedger | None = None,
+        sleep_fn: Callable[[float], None] | None = None,
+    ) -> None:
         self.config = config or BFLConfig()
+        self.ledger = ledger
+        self._sleep = sleep_fn or time.sleep
 
     def _resolve_api_key(self) -> str:
         api_key = os.environ.get(self.config.api_key_env, "").strip()
@@ -121,63 +232,191 @@ class BFLClient:
         ).digest()
         return (digest[0], digest[1], digest[2])
 
+    def _resolve_reference_image(
+        self,
+        shot: ShotSpec,
+        characters: dict[str, CharacterRef] | None = None,
+        previous_frames: dict[str, Path] | None = None,
+    ) -> tuple[Path | None, str | None]:
+        """Resolve a local reference image for character/style chaining."""
+        if characters:
+            for ref_name in shot.character_refs:
+                char = characters.get(ref_name)
+                if char and char.reference_image_path:
+                    ref_path = Path(char.reference_image_path)
+                    if ref_path.exists() and ref_path.is_file():
+                        return ref_path, f"character:{ref_name}"
+        if previous_frames:
+            for ref_name in shot.character_refs:
+                if ref_name in previous_frames and previous_frames[ref_name].exists():
+                    return previous_frames[ref_name], f"chained:{ref_name}"
+        if shot.source_plate_path:
+            plate = Path(shot.source_plate_path)
+            if plate.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"} and plate.exists():
+                return plate, f"plate:{plate.name}"
+        return None, None
+
+    def build_payload(
+        self,
+        shot: ShotSpec,
+        characters: dict[str, CharacterRef] | None = None,
+        previous_frames: dict[str, Path] | None = None,
+    ) -> tuple[dict[str, Any], str | None]:
+        """Build BFL REST payload with seed locking and optional Kontext/Pro reference chaining."""
+        anchor_notes: list[str] = []
+        if characters:
+            for ref_name in shot.character_refs:
+                char = characters.get(ref_name)
+                if char:
+                    palette = ", ".join(char.anchor_hex_palette)
+                    anchor_notes.append(f"{char.name}: {char.description} [{palette}]")
+
+        prompt_parts = [
+            shot.prompt,
+            f"Camera: {shot.camera_rig}",
+            f"Lighting: {shot.lighting_key}",
+        ]
+        if anchor_notes:
+            prompt_parts.append("Continuity anchors: " + "; ".join(anchor_notes))
+
+        payload: dict[str, Any] = {
+            "prompt": ". ".join(prompt_parts) + ".",
+            "width": shot.width,
+            "height": shot.height,
+            "seed": shot.seed,
+            "safety_tolerance": 2,
+        }
+
+        ref_path, ref_label = self._resolve_reference_image(
+            shot, characters=characters, previous_frames=previous_frames
+        )
+        if ref_path is not None and shot.model in {
+            FluxModel.FLUX_KONTEXT_PRO,
+            FluxModel.FLUX_2_PRO,
+            FluxModel.FLUX_PRO_1_1_ULTRA,
+        }:
+            encoded = base64.b64encode(ref_path.read_bytes()).decode("ascii")
+            payload["input_image"] = encoded
+
+        return payload, ref_label
+
     def generate_shot(
         self,
         shot: ShotSpec,
         out_dir: Path,
         characters: dict[str, CharacterRef] | None = None,
+        previous_frames: dict[str, Path] | None = None,
     ) -> GenerationResult:
         """Generate a keyframe (or mock frame) for the given ShotSpec."""
         out_dir.mkdir(parents=True, exist_ok=True)
         artifact_path = out_dir / f"{shot.shot_id}.png"
 
+        estimated_cost = (
+            estimate_shot_cost_usd(shot.model)
+            if (not self.config.mock_mode or self.config.charge_mock_budget)
+            else 0.0
+        )
+        if self.ledger is not None:
+            self.ledger.assert_within_budget(shot.shot_id, shot.model.value, estimated_cost)
+
+        payload, ref_label = self.build_payload(
+            shot, characters=characters, previous_frames=previous_frames
+        )
+
         if self.config.mock_mode:
             rgb = self._mock_rgb_for_shot(shot, characters=characters)
             write_solid_png(artifact_path, shot.width, shot.height, rgb)
             req_id = hashlib.sha256(
-                f"mock:{shot.shot_id}:{shot.seed}:{shot.model.value}".encode("utf-8")
+                f"mock:{shot.shot_id}:{shot.seed}:{shot.model.value}:{ref_label or ''}".encode(
+                    "utf-8"
+                )
             ).hexdigest()[:16]
+            request_id = f"mock-{req_id}"
+            if self.ledger is not None:
+                self.ledger.record(
+                    shot_id=shot.shot_id,
+                    model=shot.model.value,
+                    request_id=request_id,
+                    seed=shot.seed,
+                    estimated_cost_usd=estimated_cost,
+                    mocked=True,
+                    status="Ready",
+                )
             return GenerationResult(
                 shot_id=shot.shot_id,
                 model=shot.model.value,
-                request_id=f"mock-{req_id}",
+                request_id=request_id,
                 status="Ready",
                 artifact_path=artifact_path,
                 width=shot.width,
                 height=shot.height,
                 seed=shot.seed,
                 mocked=True,
+                estimated_cost_usd=estimated_cost,
+                reference_chained_from=ref_label,
                 metadata={
                     "camera_rig": shot.camera_rig,
                     "lighting_key": shot.lighting_key,
                     "mock_rgb": list(rgb),
+                    "reference_chained_from": ref_label,
                 },
             )
 
-        return self._generate_live(shot, artifact_path)
+        result = self._generate_live(
+            shot=shot,
+            artifact_path=artifact_path,
+            payload=payload,
+            estimated_cost_usd=estimated_cost,
+            reference_chained_from=ref_label,
+        )
+        if self.ledger is not None:
+            self.ledger.record(
+                shot_id=shot.shot_id,
+                model=shot.model.value,
+                request_id=result.request_id,
+                seed=shot.seed,
+                estimated_cost_usd=estimated_cost,
+                mocked=False,
+                status=result.status,
+            )
+        return result
 
-    def _generate_live(self, shot: ShotSpec, artifact_path: Path) -> GenerationResult:
+    def _request_json_with_retry(self, req: urlrequest.Request, timeout: float = 30.0) -> dict[str, Any]:
+        last_err: Exception | None = None
+        delay = max(0.05, self.config.poll_interval_sec)
+        for attempt in range(max(1, self.config.max_retries)):
+            try:
+                with urlrequest.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except (urlerror.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                last_err = exc
+                if attempt + 1 >= self.config.max_retries:
+                    break
+                self._sleep(delay)
+                delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
+        raise RuntimeError(f"BFL API request failed after retries: {last_err}") from last_err
+
+    def _generate_live(
+        self,
+        shot: ShotSpec,
+        artifact_path: Path,
+        payload: dict[str, Any],
+        estimated_cost_usd: float,
+        reference_chained_from: str | None,
+    ) -> GenerationResult:
         api_key = self._resolve_api_key()
         endpoint = f"{self.config.base_url.rstrip('/')}/v1/{shot.model.value}"
-        payload: dict[str, Any] = {
-            "prompt": f"{shot.prompt}. Camera: {shot.camera_rig}. Lighting: {shot.lighting_key}.",
-            "width": shot.width,
-            "height": shot.height,
-            "seed": shot.seed,
-            "safety_tolerance": 2,
-        }
         headers = {
             "x-key": api_key,
             "Content-Type": "application/json",
         }
-        req = urlrequest.Request(
+        submit_req = urlrequest.Request(
             endpoint,
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",
         )
-        with urlrequest.urlopen(req, timeout=30) as resp:
-            submit_data = json.loads(resp.read().decode("utf-8"))
+        submit_data = self._request_json_with_retry(submit_req, timeout=30.0)
 
         polling_url = submit_data.get("polling_url")
         request_id = str(submit_data.get("id", "unknown"))
@@ -185,10 +424,12 @@ class BFLClient:
             raise RuntimeError(f"BFL API did not return polling_url for {shot.shot_id}")
 
         deadline = time.monotonic() + self.config.timeout_sec
+        poll_delay = max(0.01, self.config.poll_interval_sec)
+        polls = 0
         while time.monotonic() < deadline:
+            polls += 1
             poll_req = urlrequest.Request(polling_url, headers={"x-key": api_key})
-            with urlrequest.urlopen(poll_req, timeout=30) as poll_resp:
-                result = json.loads(poll_resp.read().decode("utf-8"))
+            result = self._request_json_with_retry(poll_req, timeout=30.0)
             status = str(result.get("status", "Pending"))
             if status == "Ready":
                 sample_url = result["result"]["sample"]
@@ -204,11 +445,21 @@ class BFLClient:
                     height=shot.height,
                     seed=shot.seed,
                     mocked=False,
-                    metadata={"sample_url": sample_url},
+                    estimated_cost_usd=estimated_cost_usd,
+                    reference_chained_from=reference_chained_from,
+                    metadata={
+                        "sample_url": sample_url,
+                        "polls": polls,
+                        "reference_chained_from": reference_chained_from,
+                    },
                 )
             if status in {"Error", "Failed"}:
                 raise RuntimeError(f"BFL generation failed for {shot.shot_id}: {result}")
-            time.sleep(self.config.poll_interval_sec)
+            self._sleep(poll_delay)
+            poll_delay = min(
+                self.config.max_poll_interval_sec,
+                poll_delay * self.config.backoff_factor,
+            )
 
         raise TimeoutError(
             f"Timed out waiting for BFL generation of shot '{shot.shot_id}'"
