@@ -3,6 +3,8 @@
 Pre-build production pipeline and interactive Storyboard & Shot-Continuity Studio for **Encode Club x Black Forest Labs — FLUX: In Production** (Nov 30 – Dec 11, 2026).
 
 - **Live Storyboard Studio (GitHub Pages):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/
+- **Production & Continuity Pitch Deck (PDF):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/flux-production-deck.pdf (`docs/flux-production-deck.pdf`)
+- **1080p/24fps Pipeline Reel (YouTube Public):** https://www.youtube.com/watch?v=ravl_6X0nKE (Drive Mirror: https://drive.google.com/file/d/1EdfjWr_ZB7EJzIn2bj6UcVzT4Gkdq2_n/view?usp=sharing)
 - **GitHub Repository:** https://github.com/alphonshhhomenicmtu/flux-in-production-studio
 - **License:** Apache-2.0 ([LICENSE](./LICENSE))
 
