@@ -1,0 +1,62 @@
+{
+  "project_title": "Threshold: Heaven or Hell",
+  "track": "studio_babelsberg",
+  "aspect_ratio": "16:9",
+  "target_fps": 24,
+  "target_lufs": -14.0,
+  "characters": {
+    "runner_lead": {
+      "description": "Weathered runner in charcoal tactical coat, copper-toned rim light, grounded boots",
+      "anchor_hex_palette": ["#2B2D38", "#C87D55"]
+    },
+    "inferno_guardian": {
+      "description": "Ember-scarred silhouette emerging from volcanic ash and molten gold fissures",
+      "anchor_hex_palette": ["#8C2F1B", "#D97B29"]
+    }
+  },
+  "shots": [
+    {
+      "shot_id": "BB_001",
+      "scene_title": "Live Plate Grounded Entry",
+      "prompt": "Runner sprinting across wet basalt causeway, locked ground contact shadow, mist parting around boots, photorealistic cinema plate",
+      "model": "flux-kontext-pro",
+      "duration_sec": 4.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 101,
+      "camera_rig": "35mm anamorphic Steadicam tracking left-to-right",
+      "lighting_key": "cool overcast shaft breaking through high clouds",
+      "character_refs": ["runner_lead"],
+      "source_plate_path": "assets/babelsberg_14s_plate.mp4"
+    },
+    {
+      "shot_id": "BB_002",
+      "scene_title": "Splat Cloud-Break Transition",
+      "prompt": "Seamless Gaussian splat cathedral vault dissolving into sunlit cirrus clouds, runner mid-stride in silhouette, volumetric god-rays",
+      "model": "flux-2-pro",
+      "duration_sec": 4.5,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 102,
+      "camera_rig": "35mm anamorphic continuous push-in",
+      "lighting_key": "warm volumetric zenith backlight",
+      "character_refs": ["runner_lead"]
+    },
+    {
+      "shot_id": "BB_003",
+      "scene_title": "Infernal Fracture & Fire",
+      "prompt": "Basalt floor cracking into molten ember rivers, heat distortion, runner shielding face while inferno guardian rises from ash",
+      "model": "flux-3-video",
+      "duration_sec": 5.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 103,
+      "camera_rig": "28mm low-angle dolly track",
+      "lighting_key": "high-contrast molten orange underlight",
+      "character_refs": ["inferno_guardian", "runner_lead"]
+    }
+  ]
+}

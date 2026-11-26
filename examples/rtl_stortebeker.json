@@ -1,0 +1,43 @@
+{
+  "project_title": "Störtebeker: Equal Sharers",
+  "track": "rtl_stortebeker",
+  "aspect_ratio": "16:9",
+  "target_fps": 24,
+  "target_lufs": -14.0,
+  "characters": {
+    "klaus_stortebeker": {
+      "description": "1400 North Sea privateer captain in salt-stained wool coat, weathered jaw, iron belt",
+      "anchor_hex_palette": ["#1E2B38", "#8C6D46"]
+    }
+  },
+  "shots": [
+    {
+      "shot_id": "RTL_001",
+      "scene_title": "North Sea Gale Cold Open",
+      "prompt": "1400 Hanseatic cog pitching in storm-tossed North Sea, Klaus Stortebeker gripping oak helm, sea spray frozen in lantern light",
+      "model": "flux-pro-1.1-ultra",
+      "duration_sec": 4.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 201,
+      "camera_rig": "40mm anamorphic handheld deck roll",
+      "lighting_key": "storm-blue moonlight + warm oil lantern",
+      "character_refs": ["klaus_stortebeker"]
+    },
+    {
+      "shot_id": "RTL_002",
+      "scene_title": "Likedeeler Oath on Deck",
+      "prompt": "Klaus Stortebeker dividing captured silver coins equally among crew on rain-slicked timber deck, dramatic RTL series trailer framing",
+      "model": "flux-kontext-pro",
+      "duration_sec": 4.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 202,
+      "camera_rig": "50mm medium close-up, locked horizon",
+      "lighting_key": "amber torchlight vs slate sea",
+      "character_refs": ["klaus_stortebeker"]
+    }
+  ]
+}

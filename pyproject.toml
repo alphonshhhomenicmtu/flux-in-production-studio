@@ -1,0 +1,16 @@
+[project]
+name = "flux-in-production"
+version = "0.1.0"
+description = "Encode Club x Black Forest Labs (FLUX: In Production) multi-shot storyboard, consistency guard, and 1080p/24fps cinema assembly pipeline."
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+flux-pipeline = "src.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
