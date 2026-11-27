@@ -4,7 +4,7 @@ Pre-build production pipeline and interactive Storyboard and Shot-Continuity Stu
 
 - **Live Storyboard Studio (GitHub Pages):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/ (HTTP 200 on 2026-11-27)
 - **Production & Continuity Pitch Deck (PDF):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/flux-production-deck.pdf (`docs/flux-production-deck.pdf`)
-- **1080p/24fps Pipeline Reel (YouTube):** https://www.youtube.com/watch?v=ravl_6X0nKE (oEmbed HTTP 200 on 2026-11-27). Drive mirror: https://drive.google.com/file/d/1EdfjWr_ZB7EJzIn2bj6UcVzT4Gkdq2_n/view?usp=sharing
+- **1080p/24fps Pipeline Reel (YouTube):** https://www.youtube.com/watch?v=ravl_6X0nKE (oEmbed HTTP 200 on 2026-11-27)
 - **GitHub Repository:** https://github.com/alphonshhhomenicmtu/flux-in-production-studio
 - **License:** Apache-2.0 ([LICENSE](./LICENSE))
 
@@ -19,7 +19,7 @@ Pre-build production pipeline and interactive Storyboard and Shot-Continuity Stu
 
 ## Preview Frames (`docs/frames/`)
 
-- `docs/frames/bb_001.png`: Studio Babelsberg `BB_001` (Live Plate Grounded Entry)
+- `docs/frames/bb_001.png`: Studio Babelsberg `BB_001` offline preview (studio plate is not in this repo)
 - `docs/frames/bb_002.png`: Studio Babelsberg `BB_002` (Splat Cloud-Break Transition)
 - `docs/frames/bb_003.png`: Studio Babelsberg `BB_003` (Infernal Fracture and Fire)
 - `docs/frames/rtl_001.png`: RTL Störtebeker `RTL_001` (North Sea Gale Cold Open)

@@ -17,7 +17,7 @@
   "shots": [
     {
       "shot_id": "BB_001",
-      "scene_title": "Live Plate Grounded Entry",
+      "scene_title": "Offline preview, studio plate not loaded",
       "prompt": "Runner sprinting across wet basalt causeway, locked ground contact shadow, mist parting around boots, photorealistic cinema plate",
       "model": "flux-kontext-pro",
       "duration_sec": 4.0,
@@ -27,8 +27,7 @@
       "seed": 101,
       "camera_rig": "35mm anamorphic Steadicam tracking left-to-right",
       "lighting_key": "cool overcast shaft breaking through high clouds",
-      "character_refs": ["runner_lead"],
-      "source_plate_path": "assets/babelsberg_14s_plate.mp4"
+      "character_refs": ["runner_lead"]
     },
     {
       "shot_id": "BB_002",

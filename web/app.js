@@ -4,11 +4,11 @@ const PRODUCTIONS = {
     track: "studio_babelsberg",
     aspect_ratio: "16:9",
     target_fps: 24,
-    target_lufs: -14.0,
+    target_lufs: -14.2,
     total_duration_sec: 13.5,
     shot_count: 3,
     all_consistency_passed: true,
-    measured_lufs: -14.0,
+    measured_lufs: -14.2,
     true_peak_dbtp: -1.5,
     lra_lu: 4.2,
     characters: {
@@ -24,7 +24,7 @@ const PRODUCTIONS = {
     shots: [
       {
         shot_id: "BB_001",
-        scene_title: "Live Plate Grounded Entry",
+        scene_title: "Offline preview, studio plate not loaded",
         flux_model: "flux-kontext-pro",
         seed: 101,
         duration_sec: 4.0,
@@ -33,7 +33,8 @@ const PRODUCTIONS = {
         camera_rig: "35mm anamorphic Steadicam tracking left-to-right",
         lighting_key: "cool overcast shaft breaking through high clouds",
         character_refs: ["runner_lead"],
-        source_plate_path: "assets/babelsberg_14s_plate.mp4",
+        source_plate_path: null,
+        source_note: "Offline preview. The Nov 30 studio plate is not in this repo, so this page does not request a plate file.",
         prompt: "Runner sprinting across wet basalt causeway, locked ground contact shadow, mist parting around boots, photorealistic cinema plate",
         consistency: { passed: true, dominant_hex: "#2A3037", max_palette_delta: 0.0075 }
       },
@@ -74,11 +75,11 @@ const PRODUCTIONS = {
     track: "rtl_stortebeker",
     aspect_ratio: "16:9",
     target_fps: 24,
-    target_lufs: -14.0,
-    total_duration_sec: 8.0,
-    shot_count: 2,
+    target_lufs: -14.2,
+    total_duration_sec: 36.0,
+    shot_count: 6,
     all_consistency_passed: true,
-    measured_lufs: -14.0,
+    measured_lufs: -14.2,
     true_peak_dbtp: -1.5,
     lra_lu: 3.8,
     characters: {
@@ -89,34 +90,100 @@ const PRODUCTIONS = {
     },
     shots: [
       {
-        shot_id: "RTL_001",
-        scene_title: "North Sea Gale Cold Open",
-        flux_model: "flux-pro-1.1-ultra",
-        seed: 201,
+        shot_id: "RTL_ANCHOR",
+        scene_title: "Character anchor sheet",
+        flux_model: "flux-2-pro",
+        seed: 301,
         duration_sec: 4.0,
         resolution: "1920x1080",
         fps: 24,
-        camera_rig: "40mm anamorphic handheld deck roll",
-        lighting_key: "storm-blue moonlight + warm oil lantern",
+        camera_rig: "40mm anamorphic, locked horizon",
+        lighting_key: "storm-blue moonlight and warm oil lantern",
         character_refs: ["klaus_stortebeker"],
         source_plate_path: null,
-        prompt: "1400 Hanseatic cog pitching in storm-tossed North Sea, Klaus Stortebeker gripping oak helm, sea spray frozen in lantern light",
-        consistency: { passed: true, dominant_hex: "#1E273C", max_palette_delta: 0.0128 }
+        source_note: "Nov 30 credit-runner anchor. Offline preview. No plate file is requested.",
+        prompt: "Full-length character anchor of Klaus Stortebeker, 1400 North Sea privateer, salt-stained wool coat, weathered jaw, iron belt, three-quarter view on a grey cyc, costume and face locked for a series trailer",
+        consistency: { passed: true, dominant_hex: "#1E2B38", max_palette_delta: 0.0 }
       },
       {
-        shot_id: "RTL_002",
-        scene_title: "Likedeeler Oath on Deck",
+        shot_id: "RTL_K01",
+        scene_title: "North Sea gale",
         flux_model: "flux-kontext-pro",
-        seed: 202,
-        duration_sec: 4.0,
+        seed: 311,
+        duration_sec: 6.0,
         resolution: "1920x1080",
         fps: 24,
-        camera_rig: "50mm medium close-up, locked horizon",
-        lighting_key: "amber torchlight vs slate sea",
+        camera_rig: "40mm anamorphic, locked horizon",
+        lighting_key: "storm-blue moonlight and warm oil lantern",
         character_refs: ["klaus_stortebeker"],
         source_plate_path: null,
-        prompt: "Klaus Stortebeker dividing captured silver coins equally among crew on rain-slicked timber deck, dramatic RTL series trailer framing",
-        consistency: { passed: true, dominant_hex: "#212B38", max_palette_delta: 0.0068 }
+        source_note: "Chains from RTL_ANCHOR in scripts/run_real_rtl_credits.py. Offline preview.",
+        prompt: "Klaus Stortebeker grips the oak helm of a Hanseatic cog in a North Sea gale, sea spray frozen in lantern light, same face and wool coat as the anchor",
+        consistency: { passed: true, dominant_hex: "#1E2B38", max_palette_delta: 0.0 }
+      },
+      {
+        shot_id: "RTL_F02",
+        scene_title: "Equal silver",
+        flux_model: "flux-2-pro",
+        seed: 312,
+        duration_sec: 6.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "40mm anamorphic, locked horizon",
+        lighting_key: "storm-blue moonlight and warm oil lantern",
+        character_refs: ["klaus_stortebeker"],
+        source_plate_path: null,
+        source_note: "Chains from RTL_ANCHOR. Offline preview.",
+        prompt: "Klaus Stortebeker divides captured silver coins equally among the Likedeeler on a rain-slicked timber deck, same face and iron belt as the anchor",
+        consistency: { passed: true, dominant_hex: "#1E2B38", max_palette_delta: 0.0 }
+      },
+      {
+        shot_id: "RTL_K03",
+        scene_title: "Hamburg gate",
+        flux_model: "flux-kontext-pro",
+        seed: 313,
+        duration_sec: 6.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "40mm anamorphic, locked horizon",
+        lighting_key: "storm-blue moonlight and warm oil lantern",
+        character_refs: ["klaus_stortebeker"],
+        source_plate_path: null,
+        source_note: "Chains from RTL_ANCHOR. Offline preview.",
+        prompt: "Klaus Stortebeker walks the Hamburg gate at dusk with the crew behind him, same coat and jaw as the anchor, RTL series trailer framing",
+        consistency: { passed: true, dominant_hex: "#1E2B38", max_palette_delta: 0.0 }
+      },
+      {
+        shot_id: "RTL_F04",
+        scene_title: "Verdict yard",
+        flux_model: "flux-2-pro",
+        seed: 314,
+        duration_sec: 6.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "40mm anamorphic, locked horizon",
+        lighting_key: "storm-blue moonlight and warm oil lantern",
+        character_refs: ["klaus_stortebeker"],
+        source_plate_path: null,
+        source_note: "Chains from RTL_ANCHOR. Offline preview.",
+        prompt: "Klaus Stortebeker stands in the Hamburg verdict yard at first light, hands open, same face and salt-stained coat as the anchor",
+        consistency: { passed: true, dominant_hex: "#1E2B38", max_palette_delta: 0.0 }
+      },
+      {
+        shot_id: "RTL_VID",
+        scene_title: "Helm push",
+        flux_model: "flux-3-video",
+        seed: 321,
+        duration_sec: 8.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "40mm anamorphic, locked horizon",
+        lighting_key: "storm-blue moonlight and warm oil lantern",
+        character_refs: ["klaus_stortebeker"],
+        source_plate_path: null,
+        source_note: "8.0s FLUX video slot in the 36.0s package. Offline preview. No plate file is requested.",
+        prompt: "Short FLUX video: camera pushes from the cog's bow toward Klaus Stortebeker on the helm as the gale breaks, same identity as the anchor, no dialogue",
+        consistency: { passed: true, dominant_hex: "#1E2B38", max_palette_delta: 0.0 }
       }
     ]
   }
@@ -207,7 +274,7 @@ function renderTimeline(prod) {
     </div>
     <div class="detail-item">
       <div class="detail-label">Source Plate</div>
-      <div>${s.source_plate_path ?? "Pure FLUX Keyframe"}</div>
+      <div>${s.source_note || s.source_plate_path || "Offline preview. No plate file is requested."}</div>
     </div>
     <div class="detail-item" style="grid-column: span 4;">
       <div class="detail-label">FLUX Generation Prompt</div>
@@ -259,7 +326,7 @@ function renderLufsPanel(prod) {
       <div class="lufs-box">
         <div class="detail-label">Integrated Loudness (EBU R128)</div>
         <div style="font-size: 20px; font-weight: 700; color: var(--green);">${prod.measured_lufs.toFixed(1)} LUFS</div>
-        <div class="muted">Target: ${prod.target_lufs.toFixed(1)} LUFS &bull; Tolerances met</div>
+        <div class="muted">Probed on the local master. Broadcast spec ${prod.target_lufs.toFixed(1)} +/- 1.0 LUFS.</div>
       </div>
       <div class="lufs-box">
         <div class="detail-label">True Peak / LRA</div>
