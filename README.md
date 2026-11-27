@@ -1,10 +1,10 @@
-# FLUX: In Production — Studio Pipeline & Storyboard Studio
+# FLUX: In Production: Studio Pipeline and Storyboard Studio
 
-Pre-build production pipeline and interactive Storyboard & Shot-Continuity Studio for **Encode Club x Black Forest Labs — FLUX: In Production** (Nov 30 – Dec 11, 2026).
+Pre-build production pipeline and interactive Storyboard and Shot-Continuity Studio for **Encode Club x Black Forest Labs, FLUX: In Production** (Nov 30 to Dec 11, 2026).
 
-- **Live Storyboard Studio (GitHub Pages):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/
+- **Live Storyboard Studio (GitHub Pages):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/ (HTTP 200 on 2026-11-27)
 - **Production & Continuity Pitch Deck (PDF):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/flux-production-deck.pdf (`docs/flux-production-deck.pdf`)
-- **1080p/24fps Pipeline Reel (YouTube Public):** https://www.youtube.com/watch?v=ravl_6X0nKE (Drive Mirror: https://drive.google.com/file/d/1EdfjWr_ZB7EJzIn2bj6UcVzT4Gkdq2_n/view?usp=sharing)
+- **1080p/24fps Pipeline Reel (YouTube):** https://www.youtube.com/watch?v=ravl_6X0nKE (oEmbed HTTP 200 on 2026-11-27). Drive mirror: https://drive.google.com/file/d/1EdfjWr_ZB7EJzIn2bj6UcVzT4Gkdq2_n/view?usp=sharing
 - **GitHub Repository:** https://github.com/alphonshhhomenicmtu/flux-in-production-studio
 - **License:** Apache-2.0 ([LICENSE](./LICENSE))
 
@@ -15,19 +15,21 @@ Pre-build production pipeline and interactive Storyboard & Shot-Continuity Studi
 3. **Character & Palette Consistency Guard (`src/consistency.py`)**: Checks generated keyframes against anchor palette/luminance/resolution invariants to catch identity or lighting drift before video assembly.
 4. **1080p / 24fps Cinema Assembler (`src/assembler.py`)**: Builds an FFmpeg filtergraph & command plan for **1920x1080 @ 24fps (`yuv420p`)** with **EBU R128 `-14 LUFS`** loudness normalization and exports a reproducible `shot_manifest.json`.
 5. **Broadcast Mastering QA Auditor (`src/master_qa.py`)**: Verifies rendered MP4 masters (`1920x1080`, `24 fps`, duration bounds, `-14.2 ± 1.0 LUFS` via `ffprobe`/`ffmpeg ebur128`) and generates storyboard contact sheets & `qa_report.json`.
-6. **Interactive Storyboard Studio (`web/`)**: Zero-key static web app visualizing both example productions (**Studio Babelsberg — Threshold: Heaven or Hell** & **RTL — Störtebeker: Equal Sharers**) with a 24fps shot timeline, consistency anchor matrix, `-14 LUFS` mastering readout, FLUX prompt-diff inspector, and exportable `shot_manifest.json`.
+6. **Interactive Storyboard Studio (`web/`)**: Static web app with no API key. It visualizes both example productions (**Studio Babelsberg, Threshold: Heaven or Hell** and **RTL, Störtebeker: Equal Sharers**) with a 24fps shot timeline, consistency anchor matrix, `-14 LUFS` mastering readout, FLUX prompt-diff inspector, and exportable `shot_manifest.json`.
 
 ## Preview Frames (`docs/frames/`)
 
-- `docs/frames/bb_001.png` — Studio Babelsberg `BB_001` (Live Plate Grounded Entry)
-- `docs/frames/bb_002.png` — Studio Babelsberg `BB_002` (Splat Cloud-Break Transition)
-- `docs/frames/bb_003.png` — Studio Babelsberg `BB_003` (Infernal Fracture & Fire)
-- `docs/frames/rtl_001.png` — RTL Störtebeker `RTL_001` (North Sea Gale Cold Open)
+- `docs/frames/bb_001.png`: Studio Babelsberg `BB_001` (Live Plate Grounded Entry)
+- `docs/frames/bb_002.png`: Studio Babelsberg `BB_002` (Splat Cloud-Break Transition)
+- `docs/frames/bb_003.png`: Studio Babelsberg `BB_003` (Infernal Fracture and Fire)
+- `docs/frames/rtl_001.png`: RTL Störtebeker `RTL_001` (North Sea Gale Cold Open)
 
 ## Quickstart
 
 ```bash
-uv run --with pytest pytest -v
+uv run --with pytest pytest -q
 uv run python -m src.cli run --storyboard examples/babelsberg_heaven_hell.json --out dist/babelsberg --mock
 uv run python scripts/run_bfl_production.py --storyboard examples/babelsberg_heaven_hell.json --out dist/babelsberg --max-usd 250.0 --mock
 ```
+
+`uv run --with pytest pytest -q` on 2026-11-27: **30 passed** in 0.92s. The mock flags stay at $0 spend. There is no `SUBMISSION_READY.md` in this repo. This README is the judge-facing note.
