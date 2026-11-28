@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shlex
+import struct
 import sys
+import wave
 from typing import Mapping
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -128,7 +131,7 @@ def build_rtl_storyboard() -> Storyboard:
         track=TrackType.RTL,
         aspect_ratio="16:9",
         target_fps=24,
-        target_lufs=-14.0,
+        target_lufs=-14.2,
         characters={CHARACTER_ID: character},
         shots=shots,
     )
@@ -168,6 +171,108 @@ def _is_mp4(path: Path) -> bool:
     return b"ftyp" in path.read_bytes()[:16]
 
 
+def live_ledger_path(out_dir: Path) -> Path:
+    """Spend file for billed calls. Dry-run rows never belong here."""
+    return out_dir / "credit_ledger.jsonl"
+
+
+def dry_run_ledger_path(out_dir: Path) -> Path:
+    """Explicit dry-run ledger. A live run does not read or append this file."""
+    return out_dir / "credit_ledger.dry-run.jsonl"
+
+
+def shot_artifact_path(frames_dir: Path, shot_id: str) -> Path:
+    return frames_dir / f"{shot_id}.png"
+
+
+def artifact_is_valid(path: Path) -> bool:
+    """A finished still is a PNG. A finished video sample may be an MP4 in that path."""
+    if not path.is_file() or path.stat().st_size < 32:
+        return False
+    head = path.read_bytes()[:16]
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return True
+    return b"ftyp" in head
+
+
+class LiveCreditLedger(CreditCapLedger):
+    """Live cap ignores mocked or mock- request rows left in an older file."""
+
+    @property
+    def total_spent_usd(self) -> float:
+        spent = 0.0
+        for entry in self._entries:
+            request_id = str(entry.get("request_id", ""))
+            if entry.get("mocked") or request_id.startswith("mock-"):
+                continue
+            spent += float(entry.get("estimated_cost_usd", 0.0))
+        return round(spent, 6)
+
+
+def resume_live_result(
+    ledger: CreditCapLedger,
+    shot: ShotSpec,
+    frames_dir: Path,
+) -> GenerationResult | None:
+    """Return a prior billed shot when its artifact is still valid. Does not record."""
+    path = shot_artifact_path(frames_dir, shot.shot_id)
+    if not artifact_is_valid(path):
+        return None
+    ready = [
+        entry
+        for entry in ledger.entries
+        if entry.get("shot_id") == shot.shot_id
+        and entry.get("mocked") is False
+        and entry.get("status") == "Ready"
+        and not str(entry.get("request_id", "")).startswith("mock-")
+    ]
+    if not ready:
+        return None
+    entry = ready[-1]
+    return GenerationResult(
+        shot_id=shot.shot_id,
+        model=str(entry.get("model", shot.model.value)),
+        request_id=str(entry["request_id"]),
+        status="Ready",
+        artifact_path=path,
+        width=shot.width,
+        height=shot.height,
+        seed=int(entry.get("seed", shot.seed)),
+        mocked=False,
+        estimated_cost_usd=float(entry.get("estimated_cost_usd", 0.0)),
+        reference_chained_from=CHARACTER_ID if shot.shot_id != "RTL_ANCHOR" else None,
+    )
+
+
+def write_program_bed(path: Path, duration_sec: float, sample_rate: int = 48000) -> Path:
+    """Write a seeded stereo programme bed. Silence cannot be normalized to -14.2 LUFS."""
+    frame_count = int(round(duration_sec * sample_rate))
+    if frame_count < 1:
+        raise ValueError(f"programme bed duration must be positive, got {duration_sec}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    seed = 0xF11C14
+    pcm = bytearray()
+    for index in range(frame_count):
+        seed = (1664525 * seed + 1013904223) & 0xFFFFFFFF
+        noise = ((seed >> 8) & 0xFFFF) / 32768.0 - 1.0
+        t = index / sample_rate
+        envelope = 0.65 + 0.35 * math.sin(2.0 * math.pi * 0.2 * t)
+        sample = envelope * (
+            0.14 * math.sin(2.0 * math.pi * 98.0 * t)
+            + 0.07 * math.sin(2.0 * math.pi * 147.0 * t)
+            + 0.05 * noise
+        )
+        sample = max(-1.0, min(1.0, sample))
+        packed = struct.pack("<h", int(sample * 32767))
+        pcm += packed + packed
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(2)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(pcm)
+    return path
+
+
 def write_cinema_script(
     storyboard: Storyboard,
     results: list[GenerationResult],
@@ -201,15 +306,14 @@ def write_cinema_script(
         concat_inputs.append(f"[v{index}]")
     audio_index = len(storyboard.shots)
     duration = storyboard.total_duration_sec
-    lines.append(
-        f"  -f lavfi -t {duration:.3f} -i anullsrc=channel_layout=stereo:sample_rate=48000 \\"
-    )
+    bed_path = write_program_bed(script_path.parent / "program_bed.wav", duration)
+    lines.append(f"  -t {duration:.3f} -i {shlex.quote(str(bed_path))} \\")
     filter_parts.append(
         f"{''.join(concat_inputs)}concat=n={len(storyboard.shots)}:v=1:a=0[vout]"
     )
     filter_parts.append(
         f"[{audio_index}:a]aformat=channel_layouts=stereo:sample_rates=48000,"
-        f"loudnorm=I={storyboard.target_lufs:.1f}:TP=-1.5:LRA=11[aout]"
+        f"loudnorm=I={storyboard.target_lufs:.1f}:TP=-1.5:LRA=11,aresample=48000[aout]"
     )
     filter_complex = ";".join(filter_parts)
     lines.append(f"  -filter_complex {shlex.quote(filter_complex)} \\")
@@ -218,8 +322,10 @@ def write_cinema_script(
     lines.append("  -c:a aac -b:a 192k -movflags +faststart \\")
     lines.append(f"  {shlex.quote(str(output_mp4))}")
     body = "\n".join(lines) + "\n"
-    script_path.write_text(body, encoding="utf-8")
-    script_path.chmod(0o755)
+    temporary = script_path.with_name(script_path.name + ".tmp")
+    temporary.write_text(body, encoding="utf-8")
+    temporary.chmod(0o755)
+    temporary.replace(script_path)
     return body
 
 
@@ -312,25 +418,35 @@ def run_rtl_credits(
         )
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    ledger = CreditCapLedger(ledger_path=out_dir / "credit_ledger.jsonl", max_usd=cap)
+    live_ledger = LiveCreditLedger(ledger_path=live_ledger_path(out_dir), max_usd=cap)
+    spend_ledger: CreditCapLedger = (
+        live_ledger
+        if live
+        else CreditCapLedger(ledger_path=dry_run_ledger_path(out_dir), max_usd=cap)
+    )
     if client is None:
         client = BFLClient(
             config=BFLConfig(mock_mode=mock_mode, charge_mock_budget=mock_mode),
-            ledger=ledger,
+            ledger=spend_ledger,
         )
     elif client.ledger is None:
-        client.ledger = ledger
+        client.ledger = spend_ledger
 
     frames_dir = out_dir / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
     results: list[GenerationResult] = []
     previous_frames: dict[str, Path] = {}
     for shot in storyboard.shots:
-        result = client.generate_shot(
-            shot=shot,
-            out_dir=frames_dir,
-            characters=storyboard.characters,
-            previous_frames=previous_frames,
-        )
+        resumed = resume_live_result(live_ledger, shot, frames_dir)
+        if resumed is not None:
+            result = resumed
+        else:
+            result = client.generate_shot(
+                shot=shot,
+                out_dir=frames_dir,
+                characters=storyboard.characters,
+                previous_frames=previous_frames,
+            )
         results.append(result)
         previous_frames.setdefault(CHARACTER_ID, result.artifact_path)
 
@@ -367,7 +483,7 @@ def run_rtl_credits(
         "hard_credit_cap_usd": HARD_CREDIT_CAP_USD,
         "max_usd": cap,
         "estimated_package_usd": estimated,
-        "total_spent_usd": ledger.total_spent_usd,
+        "total_spent_usd": spend_ledger.total_spent_usd,
         "target_fps": 24,
         "resolution": "1920x1080",
         "total_duration_sec": storyboard.total_duration_sec,
@@ -405,7 +521,7 @@ def run_rtl_credits(
         out_dir=out_dir,
         max_usd=cap,
         estimated_cost_usd=estimated,
-        total_spent_usd=ledger.total_spent_usd,
+        total_spent_usd=spend_ledger.total_spent_usd,
         storyboard=storyboard,
         results=results,
         ffmpeg_script=ffmpeg_script,
@@ -423,7 +539,7 @@ def run_rtl_credits(
         "video_count": manifest["video_count"],
         "request_ids": [row["request_id"] for row in shots_payload],
         "estimated_package_usd": estimated,
-        "total_spent_usd": ledger.total_spent_usd,
+        "total_spent_usd": spend_ledger.total_spent_usd,
         "max_usd": cap,
         "manifest": str(manifest_path),
         "workflow_note": str(note_path),
