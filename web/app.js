@@ -11,6 +11,8 @@ const PRODUCTIONS = {
     measured_lufs: -14.2,
     true_peak_dbtp: -1.5,
     lra_lu: 4.2,
+    loudness_basis: "sample_card",
+    loudness_note: "Card loudness, true peak, and LRA are sample targets. dist/babelsberg/master_1080p24.mp4 was probed at 13.5s and -14.2 LUFS integrated. Peak and LRA on this card were not probed.",
     characters: {
       runner_lead: {
         description: "Weathered runner in charcoal tactical coat, copper-toned rim light, grounded boots",
@@ -82,6 +84,8 @@ const PRODUCTIONS = {
     measured_lufs: -14.2,
     true_peak_dbtp: -1.5,
     lra_lu: 3.8,
+    loudness_basis: "sample_card",
+    loudness_note: "Card loudness, true peak, and LRA are sample targets for the 36.0s credit-runner package. They were not probed. dist/stortebeker/master_1080p24.mp4 is an 8.0s two-shot file probed at -14.2 LUFS integrated, and it is not this 36.0s card.",
     characters: {
       klaus_stortebeker: {
         description: "1400 North Sea privateer captain in salt-stained wool coat, weathered jaw, iron belt",
@@ -220,7 +224,7 @@ function renderMetrics(prod) {
       <div class="metric-value" style="color: var(--green);">${prod.all_consistency_passed ? "100% PASS" : "DRIFT"}</div>
     </div>
     <div class="metric-card">
-      <div class="metric-label">Broadcast Audio</div>
+      <div class="metric-label">Sample loudness target</div>
       <div class="metric-value" style="color: var(--amber);">${prod.measured_lufs.toFixed(1)} LUFS</div>
     </div>
   `;
@@ -320,27 +324,61 @@ function renderAnchorMatrix(prod) {
   `;
 }
 
+const PROBED_DIST_MASTERS = [
+  {
+    file: "dist/babelsberg/master_1080p24.mp4",
+    duration_sec: 13.5,
+    integrated_lufs: -14.2,
+    detail: "3-shot assembly. Integrated loudness only."
+  },
+  {
+    file: "dist/stortebeker/master_1080p24.mp4",
+    duration_sec: 8.0,
+    integrated_lufs: -14.2,
+    detail: "2-shot preview. Not the 36.0s RTL card."
+  }
+];
+
 function renderLufsPanel(prod) {
+  const pill = document.getElementById("lufs-pill");
+  const rtlSampleCard = prod.track === "rtl_stortebeker";
+  if (pill) {
+    pill.textContent = rtlSampleCard ? "-14.2 LUFS SAMPLE" : "13.5s DIST -14.2";
+  }
+  const cardNote = rtlSampleCard
+    ? `Sample target on this ${prod.total_duration_sec.toFixed(1)}s card. Not an ebur128 readout, and not the probed 8.0s dist master.`
+    : `Sample target on this ${prod.total_duration_sec.toFixed(1)}s card. Integrated loudness of the matching dist master is listed below. Peak and LRA here were not probed.`;
+  const probedRows = PROBED_DIST_MASTERS.map((row) => `
+    <div>
+      <div>${row.file}</div>
+      <div>${row.duration_sec.toFixed(1)}s &middot; ${row.integrated_lufs.toFixed(1)} LUFS integrated</div>
+      <div class="muted">${row.detail}</div>
+    </div>
+  `).join("");
   document.getElementById("lufs-panel").innerHTML = `
     <div class="lufs-grid">
       <div class="lufs-box">
-        <div class="detail-label">Integrated Loudness (EBU R128)</div>
-        <div style="font-size: 20px; font-weight: 700; color: var(--green);">${prod.measured_lufs.toFixed(1)} LUFS</div>
-        <div class="muted">Probed on the local master. Broadcast spec ${prod.target_lufs.toFixed(1)} +/- 1.0 LUFS.</div>
+        <div class="detail-label">Sample integrated loudness</div>
+        <div style="font-size: 20px; font-weight: 700; color: var(--amber);">${prod.measured_lufs.toFixed(1)} LUFS</div>
+        <div class="muted">${cardNote} Spec band ${prod.target_lufs.toFixed(1)} +/- 1.0 LUFS.</div>
       </div>
       <div class="lufs-box">
-        <div class="detail-label">True Peak / LRA</div>
+        <div class="detail-label">Sample true peak / LRA</div>
         <div style="font-size: 20px; font-weight: 700;">${prod.true_peak_dbtp.toFixed(1)} dBTP / ${prod.lra_lu.toFixed(1)} LU</div>
-        <div class="muted">Codec: AAC 192 kbps @ 48 kHz stereo</div>
+        <div class="muted">Sample card values. Not probed on either dist master.</div>
       </div>
     </div>
     <div class="lufs-meter">
-      <div style="display: flex; justify-content: space-between; font-size: 12px;">
-        <span>FFmpeg Filtergraph: <code>loudnorm=I=-14:TP=-1.5:LRA=11</code></span>
-        <span style="color: var(--green); font-weight: 700;">BROADCAST READY</span>
+      <div style="display: flex; justify-content: space-between; gap: 12px; font-size: 12px;">
+        <span>RTL runner writes <code>loudnorm=I=-14.2:TP=-1.5:LRA=11</code>. General assembler default is <code>I=-14.0</code>.</span>
+        <span style="color: var(--amber); font-weight: 700;">SAMPLE CARD</span>
       </div>
       <div class="meter-bar-bg"><div class="meter-bar-fill"></div></div>
-      <div class="muted">Video Stream: H.264 High (yuv420p) &bull; 1920x1080 &bull; ${prod.target_fps}.00 fps</div>
+      <div class="muted">Video stream on a finished master: H.264 High (yuv420p) &bull; 1920x1080 &bull; ${prod.target_fps}.00 fps</div>
+    </div>
+    <div class="lufs-meter">
+      <div class="detail-label">Probed dist masters</div>
+      <div class="lufs-grid" style="margin-top: 8px;">${probedRows}</div>
     </div>
   `;
 }

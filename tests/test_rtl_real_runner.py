@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
+from urllib import error as urlerror
 
 import pytest
 
@@ -16,7 +18,7 @@ from scripts.run_real_rtl_credits import (
     run_rtl_credits,
     shot_role,
 )
-from src.bfl_client import CreditCapExceededError, urlrequest
+from src.bfl_client import BFLClient, BFLConfig, CreditCapExceededError, urlrequest, write_solid_png
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -171,6 +173,100 @@ def test_resume_skips_completed_live_shots_and_does_not_rebill(tmp_path: Path) -
     assert len(rows) == 6
     assert all(row["mocked"] is False for row in rows)
     assert not (out / "credit_ledger.dry-run.jsonl").exists()
+
+
+class _BytesResponse:
+    def __init__(self, body: bytes) -> None:
+        self._buf = io.BytesIO(body)
+
+    def read(self) -> bytes:
+        return self._buf.read()
+
+    def __enter__(self) -> "_BytesResponse":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+
+def test_pending_job_resume_polls_the_accepted_id_without_a_second_post(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A crash after BFL accepts the job must poll that id on the next --live run."""
+    monkeypatch.setenv("BFL_API_KEY", "test-key-ephemeral")
+    sample = write_solid_png(tmp_path / "sample.png", 8, 8, (9, 18, 27)).read_bytes()
+    posts: list[int] = []
+    allow_ready = {"on": False}
+
+    def fake_urlopen(req, timeout=30):  # type: ignore[no-untyped-def]
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        data = getattr(req, "data", None)
+        if data:
+            body = json.loads(data.decode("utf-8"))
+            seed = int(body["seed"])
+            posts.append(seed)
+            payload = {
+                "id": f"job-{seed}",
+                "polling_url": f"https://mock.bfl.local/poll/{seed}",
+            }
+            return _BytesResponse(json.dumps(payload).encode("utf-8"))
+        if "/poll/" in url:
+            if not allow_ready["on"]:
+                raise urlerror.URLError("crash before download")
+            return _BytesResponse(
+                json.dumps(
+                    {
+                        "status": "Ready",
+                        "result": {"sample": "https://mock.bfl.local/sample.png"},
+                    }
+                ).encode("utf-8")
+            )
+        if str(url).endswith("sample.png"):
+            return _BytesResponse(sample)
+        raise AssertionError(f"unexpected url {url}")
+
+    monkeypatch.setattr("src.bfl_client.urlrequest.urlopen", fake_urlopen)
+
+    def make_client() -> BFLClient:
+        return BFLClient(
+            config=BFLConfig(
+                mock_mode=False,
+                poll_interval_sec=0.01,
+                max_retries=2,
+                timeout_sec=2.0,
+            ),
+            sleep_fn=lambda _delay: None,
+        )
+
+    out = tmp_path / "pending-resume"
+    with pytest.raises(RuntimeError, match="failed after retries"):
+        run_rtl_credits(out, live=True, client=make_client(), env={})
+
+    ledger_path = out / "credit_ledger.jsonl"
+    crashed = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    assert len(crashed) == 1
+    assert crashed[0]["shot_id"] == "RTL_ANCHOR"
+    assert crashed[0]["status"] == "Pending"
+    assert crashed[0]["request_id"] == "job-301"
+    assert crashed[0]["seed"] == 301
+    assert crashed[0]["polling_url"] == "https://mock.bfl.local/poll/301"
+    assert crashed[0]["mocked"] is False
+    assert posts == [301]
+    assert not (out / "frames" / "RTL_ANCHOR.png").exists()
+    assert not (out / "render_rtl_1080p24.sh").exists()
+
+    allow_ready["on"] = True
+    summary = run_rtl_credits(out, live=True, client=make_client(), env={})
+    assert posts.count(301) == 1
+    assert posts == [301, 311, 312, 313, 314, 321]
+    assert summary["request_ids"][0] == "job-301"
+    assert summary["total_spent_usd"] == summary["estimated_package_usd"]
+    rows = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    anchor_rows = [row for row in rows if row["request_id"] == "job-301"]
+    assert [row["status"] for row in anchor_rows] == ["Pending", "Ready"]
+    assert anchor_rows[1]["polling_url"] == "https://mock.bfl.local/poll/301"
+    assert (out / "frames" / "RTL_ANCHOR.png").read_bytes() == sample
+    assert (out / "render_rtl_1080p24.sh").is_file()
 
 
 def test_dry_run_ledger_is_not_the_live_spend_file(tmp_path: Path) -> None:

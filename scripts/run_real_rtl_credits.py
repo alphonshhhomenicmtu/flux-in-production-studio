@@ -28,6 +28,7 @@ from src.bfl_client import (
     CreditCapExceededError,
     CreditCapLedger,
     GenerationResult,
+    _latest_rows,
     estimate_shot_cost_usd,
 )
 from src.storyboard import (
@@ -200,13 +201,21 @@ class LiveCreditLedger(CreditCapLedger):
 
     @property
     def total_spent_usd(self) -> float:
-        spent = 0.0
-        for entry in self._entries:
-            request_id = str(entry.get("request_id", ""))
-            if entry.get("mocked") or request_id.startswith("mock-"):
-                continue
-            spent += float(entry.get("estimated_cost_usd", 0.0))
-        return round(spent, 6)
+        rows = _latest_rows(self._entries, skip_mock=True)
+        return round(sum(float(entry.get("estimated_cost_usd", 0.0)) for entry in rows), 6)
+
+
+def latest_live_entry(ledger: CreditCapLedger, shot_id: str) -> dict | None:
+    """Last non-mock ledger row for a shot, if one exists."""
+    found = None
+    for entry in ledger.entries:
+        if entry.get("shot_id") != shot_id:
+            continue
+        request_id = str(entry.get("request_id", ""))
+        if entry.get("mocked") is not False or request_id.startswith("mock-"):
+            continue
+        found = entry
+    return found
 
 
 def resume_live_result(
@@ -438,8 +447,18 @@ def run_rtl_credits(
     previous_frames: dict[str, Path] = {}
     for shot in storyboard.shots:
         resumed = resume_live_result(live_ledger, shot, frames_dir)
+        pending = latest_live_entry(live_ledger, shot.shot_id)
         if resumed is not None:
             result = resumed
+        elif pending is not None and pending.get("status") == "Pending" and pending.get("polling_url"):
+            result = client.poll_accepted_job(
+                shot=shot,
+                artifact_path=shot_artifact_path(frames_dir, shot.shot_id),
+                request_id=str(pending["request_id"]),
+                polling_url=str(pending["polling_url"]),
+                estimated_cost_usd=float(pending.get("estimated_cost_usd", 0.0)),
+                reference_chained_from=None if shot.shot_id == "RTL_ANCHOR" else CHARACTER_ID,
+            )
         else:
             result = client.generate_shot(
                 shot=shot,

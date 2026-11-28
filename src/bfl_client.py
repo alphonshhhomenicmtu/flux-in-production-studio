@@ -27,6 +27,21 @@ MODEL_COST_USD: dict[str, float] = {
 }
 
 
+def _latest_rows(entries: list[dict[str, Any]], *, skip_mock: bool = False) -> list[dict[str, Any]]:
+    """Keep the latest row for each request id."""
+    latest: dict[str, dict[str, Any]] = {}
+    anonymous: list[dict[str, Any]] = []
+    for entry in entries:
+        request_id = str(entry.get("request_id", ""))
+        if skip_mock and (entry.get("mocked") or request_id.startswith("mock-")):
+            continue
+        if not request_id:
+            anonymous.append(entry)
+            continue
+        latest[request_id] = entry
+    return anonymous + list(latest.values())
+
+
 def estimate_shot_cost_usd(model: FluxModel | str) -> float:
     """Return estimated USD cost for a single BFL FLUX API generation call."""
     key = model.value if isinstance(model, FluxModel) else str(model)
@@ -61,8 +76,12 @@ class CreditCapLedger:
 
     @property
     def total_spent_usd(self) -> float:
-        """Return cumulative recorded spend in USD."""
-        return round(sum(float(e.get("estimated_cost_usd", 0.0)) for e in self._entries), 6)
+        """Return cumulative recorded spend in USD.
+
+        A Pending row and the later Ready row share one request id. The latest
+        row is the spend for that id so a resume does not count the job twice.
+        """
+        return round(sum(float(e.get("estimated_cost_usd", 0.0)) for e in _latest_rows(self._entries)), 6)
 
     @property
     def remaining_usd(self) -> float:
@@ -92,10 +111,17 @@ class CreditCapLedger:
         estimated_cost_usd: float,
         mocked: bool,
         status: str = "Ready",
+        polling_url: str | None = None,
     ) -> dict[str, Any]:
         """Append a generation cost entry to the JSONL ledger."""
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
-        cumulative = round(self.total_spent_usd + estimated_cost_usd, 6)
+        request_key = str(request_id)
+        prior_cost = 0.0
+        for previous in reversed(self._entries):
+            if str(previous.get("request_id", "")) == request_key:
+                prior_cost = float(previous.get("estimated_cost_usd", 0.0))
+                break
+        cumulative = round(self.total_spent_usd - prior_cost + float(estimated_cost_usd), 6)
         entry = {
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "shot_id": shot_id,
@@ -108,6 +134,8 @@ class CreditCapLedger:
             "mocked": mocked,
             "status": status,
         }
+        if polling_url:
+            entry["polling_url"] = polling_url
         self._entries.append(entry)
         with self.ledger_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
@@ -422,7 +450,43 @@ class BFLClient:
         request_id = str(submit_data.get("id", "unknown"))
         if not polling_url:
             raise RuntimeError(f"BFL API did not return polling_url for {shot.shot_id}")
+        # The provider has accepted the job. Persist the id before download so a
+        # crash here can poll this request instead of posting a second one.
+        if self.ledger is not None:
+            self.ledger.record(
+                shot_id=shot.shot_id,
+                model=shot.model.value,
+                request_id=request_id,
+                seed=shot.seed,
+                estimated_cost_usd=estimated_cost_usd,
+                mocked=False,
+                status="Pending",
+                polling_url=str(polling_url),
+            )
+        return self.poll_accepted_job(
+            shot=shot,
+            artifact_path=artifact_path,
+            request_id=request_id,
+            polling_url=str(polling_url),
+            estimated_cost_usd=estimated_cost_usd,
+            reference_chained_from=reference_chained_from,
+            record_ready=False,
+        )
 
+    def poll_accepted_job(
+        self,
+        shot: ShotSpec,
+        artifact_path: Path,
+        request_id: str,
+        polling_url: str,
+        estimated_cost_usd: float,
+        reference_chained_from: str | None = None,
+        *,
+        record_ready: bool = True,
+    ) -> GenerationResult:
+        """Poll an already accepted job and download its sample. Does not POST."""
+        api_key = self._resolve_api_key()
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + self.config.timeout_sec
         poll_delay = max(0.01, self.config.poll_interval_sec)
         polls = 0
@@ -435,7 +499,7 @@ class BFLClient:
                 sample_url = result["result"]["sample"]
                 with urlrequest.urlopen(sample_url, timeout=60) as img_resp:
                     artifact_path.write_bytes(img_resp.read())
-                return GenerationResult(
+                generated = GenerationResult(
                     shot_id=shot.shot_id,
                     model=shot.model.value,
                     request_id=request_id,
@@ -451,8 +515,21 @@ class BFLClient:
                         "sample_url": sample_url,
                         "polls": polls,
                         "reference_chained_from": reference_chained_from,
+                        "resumed_pending": record_ready,
                     },
                 )
+                if record_ready and self.ledger is not None:
+                    self.ledger.record(
+                        shot_id=shot.shot_id,
+                        model=shot.model.value,
+                        request_id=request_id,
+                        seed=shot.seed,
+                        estimated_cost_usd=estimated_cost_usd,
+                        mocked=False,
+                        status="Ready",
+                        polling_url=polling_url,
+                    )
+                return generated
             if status in {"Error", "Failed"}:
                 raise RuntimeError(f"BFL generation failed for {shot.shot_id}: {result}")
             self._sleep(poll_delay)
