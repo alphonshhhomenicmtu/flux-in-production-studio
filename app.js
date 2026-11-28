@@ -302,7 +302,7 @@ function renderAnchorMatrix(prod) {
         <td><span class="swatch" style="background:${anchorHex};"></span><code>${anchorHex}</code></td>
         <td><span class="swatch" style="background:${s.consistency.dominant_hex};"></span><code>${s.consistency.dominant_hex}</code></td>
         <td><code>${s.consistency.max_palette_delta.toFixed(4)}</code></td>
-        <td style="color: var(--green); font-weight: 700;">PASS</td>
+        <td style="color: ${s.consistency.passed ? "var(--green)" : "var(--red)"}; font-weight: 700;">${s.consistency.passed ? "PASS" : "DRIFT"}</td>
       </tr>
     `;
   }).join("");
