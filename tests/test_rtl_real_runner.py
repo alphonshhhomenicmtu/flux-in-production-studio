@@ -153,20 +153,27 @@ class _StopClient:
 def test_resume_skips_completed_live_shots_and_does_not_rebill(tmp_path: Path) -> None:
     out = tmp_path / "resume"
     first = _StopClient(fail_on="RTL_K01")
-    with pytest.raises(RuntimeError, match="fail RTL_K01"):
-        run_rtl_credits(out, live=True, client=first, env={})
-    assert first.calls == ["RTL_ANCHOR", "RTL_K01"]
-    assert not (out / "render_rtl_1080p24.sh").exists()
+    first_summary = run_rtl_credits(out, live=True, client=first, env={})
+    # One failed still no longer throws away the shots already paid for.
+    assert first.calls == ["RTL_ANCHOR", "RTL_K01", "RTL_F02", "RTL_K03", "RTL_F04", "RTL_VID"]
+    assert first_summary["failed_shots"] == ["RTL_K01"]
+    assert (out / "render_rtl_1080p24.sh").is_file()
+    manifest = json.loads((out / "shot_manifest.json").read_text(encoding="utf-8"))
+    k01 = next(row for row in manifest["shots"] if row["shot_id"] == "RTL_K01")
+    assert k01["status"] == "failed"
+    assert "fail RTL_K01" in k01["error"]
+    assert "FAILED" in (out / "RTL_WORKFLOW_NOTE.md").read_text(encoding="utf-8")
     ledger_path = out / "credit_ledger.jsonl"
     first_rows = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
-    assert [row["shot_id"] for row in first_rows] == ["RTL_ANCHOR"]
+    assert "RTL_K01" not in [row["shot_id"] for row in first_rows]
+    assert len(first_rows) == 5
     assert first_rows[0]["mocked"] is False
 
     second = _StopClient()
     summary = run_rtl_credits(out, live=True, client=second, env={})
-    assert "RTL_ANCHOR" not in second.calls
-    assert second.calls[0] == "RTL_K01"
+    assert second.calls == ["RTL_K01"]
     assert summary["shots"] == 6
+    assert summary["failed_shots"] == []
     assert (out / "render_rtl_1080p24.sh").is_file()
     rows = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
     assert [row["shot_id"] for row in rows].count("RTL_ANCHOR") == 1

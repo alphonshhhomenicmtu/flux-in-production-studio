@@ -15,9 +15,11 @@ from scripts.run_bfl_production import main as prod_cli_main, run_production
 from src.bfl_client import (
     BFLClient,
     BFLConfig,
+    BFLSubmitUncertainError,
     CreditCapExceededError,
     CreditCapLedger,
     estimate_shot_cost_usd,
+    planned_shot_cost_usd,
     write_solid_png,
 )
 from src.consistency import inspect_png_metrics
@@ -138,7 +140,7 @@ def test_bfl_polling_timeout_raises(monkeypatch: pytest.MonkeyPatch, tmp_path: P
         client.generate_shot(shot, tmp_path)
 
 
-def test_bfl_transient_network_retry_with_backoff(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_bfl_submit_post_is_never_retried_on_network_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("BFL_API_KEY", "test-key-ephemeral")
     sample_png = write_solid_png(tmp_path / "retry_src.png", 64, 36, (10, 20, 30)).read_bytes()
     attempts = {"submit": 0}
@@ -165,10 +167,16 @@ def test_bfl_transient_network_retry_with_backoff(monkeypatch: pytest.MonkeyPatc
         sleep_fn=sleeps.append,
     )
     shot = ShotSpec(shot_id="RET_01", scene_title="Retry", prompt="Test", width=64, height=36)
-    res = client.generate_shot(shot, tmp_path / "out")
-    assert res.request_id == "req-retry"
-    assert attempts["submit"] == 2
-    assert sleeps == [0.5]
+    ledger = CreditCapLedger(ledger_path=tmp_path / "ledger.jsonl", max_usd=5.0)
+    client.ledger = ledger
+    # A POST that gets no answer may already be billed, so it is never sent twice.
+    with pytest.raises(BFLSubmitUncertainError, match="Check the BFL dashboard"):
+        client.generate_shot(shot, tmp_path / "out")
+    assert attempts["submit"] == 1
+    assert sleeps == []
+    rows = ledger.entries
+    assert [row["status"] for row in rows] == ["SubmitUncertain"]
+    assert rows[0]["estimated_cost_usd"] > 0  # the cap still counts the possible charge
 
 
 def test_credit_cap_ledger_jsonl_persistence_and_cutoff(tmp_path: Path) -> None:
@@ -195,7 +203,8 @@ def test_credit_cap_enforced_by_bfl_client_before_api_call(tmp_path: Path) -> No
     shot2 = ShotSpec(shot_id="S2", scene_title="Video", prompt="Fire", model=FluxModel.FLUX_3_VIDEO, width=64, height=36)
 
     client.generate_shot(shot1, tmp_path / "frames")
-    assert ledger.total_spent_usd == estimate_shot_cost_usd(FluxModel.FLUX_2_PRO)
+    assert ledger.total_spent_usd == planned_shot_cost_usd(shot1, has_reference=False)
+    assert ledger.total_spent_usd == estimate_shot_cost_usd(FluxModel.FLUX_2_PRO, 64, 48)
 
     with pytest.raises(CreditCapExceededError):
         client.generate_shot(shot2, tmp_path / "frames")

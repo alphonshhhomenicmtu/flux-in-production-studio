@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Production runner for BFL FLUX API live-swap, credit-cap ledger, and broadcast QA."""
+"""Production runner for BFL FLUX API live-swap, credit-cap ledger, and broadcast QA.
+
+Offline mock unless ``--live`` is passed. An exported BFL_API_KEY alone never
+turns a run live, and ``--live`` without a key refuses to start.
+"""
 
 from __future__ import annotations
 
@@ -14,10 +18,13 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.assembler import assemble_film
-from src.bfl_client import BFLClient, BFLConfig, CreditCapLedger
+from src.bfl_client import BFLClient, BFLConfig, CreditCapExceededError, CreditCapLedger
 from src.consistency import PaletteDriftReport, check_shot_consistency
 from src.master_qa import BroadcastSpec, audit_master, generate_contact_sheet
-from src.storyboard import load_storyboard, validate_storyboard
+from src.storyboard import Storyboard, load_storyboard, validate_storyboard
+
+SMOKE_MAX_USD = 5.0
+SMOKE_MAX_SHOTS = 1
 
 
 def run_production(
@@ -30,15 +37,37 @@ def run_production(
     render_mp4: bool = False,
     max_palette_delta: float = 0.45,
     audio_bed_path: Path | None = None,
+    live: bool = False,
+    max_shots: int | None = None,
 ) -> dict[str, object]:
-    """Execute storyboard validation, BFL generation with credit cap, consistency, and QA."""
+    """Execute storyboard validation, BFL generation with credit cap, consistency, and QA.
+
+    Billed calls happen only with ``live=True`` (and never with ``force_mock``).
+    ``max_shots`` keeps the first N shots, for a bounded smoke run.
+    """
     storyboard = load_storyboard(storyboard_path)
     errors = validate_storyboard(storyboard)
     if errors:
         raise ValueError("Storyboard validation failed:\n- " + "\n- ".join(errors))
+    if max_shots is not None:
+        if max_shots < 1:
+            raise ValueError(f"max_shots must be >= 1, got {max_shots}")
+        storyboard = Storyboard(
+            project_title=storyboard.project_title,
+            track=storyboard.track,
+            aspect_ratio=storyboard.aspect_ratio,
+            target_fps=storyboard.target_fps,
+            target_lufs=storyboard.target_lufs,
+            characters=storyboard.characters,
+            shots=storyboard.shots[:max_shots],
+        )
 
     has_api_key = bool(os.environ.get("BFL_API_KEY", "").strip())
-    mock_mode = force_mock or (not has_api_key)
+    if live and force_mock:
+        raise ValueError("--live and --mock are mutually exclusive")
+    if live and not has_api_key:
+        raise RuntimeError("BFL_API_KEY is required with --live. Refusing to fall back to a mock run.")
+    mock_mode = not live
     resolved_ledger_path = ledger_path or (out_dir / "credit_ledger.jsonl")
     ledger = CreditCapLedger(ledger_path=resolved_ledger_path, max_usd=max_usd)
 
@@ -63,6 +92,10 @@ def run_production(
             previous_frames=previous_frames,
         )
         gen_results.append(res)
+        anchor_frame = next(
+            (previous_frames[ref] for ref in shot.character_refs if ref in previous_frames),
+            None,
+        )
         for char_ref in shot.character_refs:
             previous_frames.setdefault(char_ref, res.artifact_path)
 
@@ -71,6 +104,7 @@ def run_production(
             shot=shot,
             characters=storyboard.characters,
             max_delta=max_palette_delta,
+            anchor_image_path=anchor_frame,
         )
         consistency_reports.append(rep)
 
@@ -102,7 +136,7 @@ def run_production(
         "project_title": storyboard.project_title,
         "track": storyboard.track.value,
         "mock_mode": mock_mode,
-        "auto_mock_no_api_key": (not force_mock) and (not has_api_key),
+        "live": live,
         "shots_generated": len(gen_results),
         "all_consistency_passed": all(r.passed for r in consistency_reports),
         "ledger_path": str(resolved_ledger_path),
@@ -125,7 +159,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--max-usd", type=float, default=250.0)
     parser.add_argument("--ledger", type=Path, default=None)
-    parser.add_argument("--mock", action="store_true", help="Force deterministic offline mock mode.")
+    parser.add_argument(
+        "--mock",
+        action="store_true",
+        help="Deterministic offline mock mode. This is already the default without --live.",
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Call the BFL API and spend credits. Requires BFL_API_KEY.",
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help=f"Bounded smoke run: caps spend at ${SMOKE_MAX_USD:.0f} and the storyboard at {SMOKE_MAX_SHOTS} shot.",
+    )
+    parser.add_argument("--max-shots", type=int, default=None, help="Only generate the first N shots.")
     parser.add_argument(
         "--charge-mock-budget",
         action="store_true",
@@ -139,17 +188,32 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    summary = run_production(
-        storyboard_path=args.storyboard,
-        out_dir=args.out,
-        max_usd=args.max_usd,
-        ledger_path=args.ledger,
-        force_mock=args.mock,
-        charge_mock_budget=args.charge_mock_budget,
-        render_mp4=args.render,
-        max_palette_delta=args.max_delta,
-        audio_bed_path=args.audio,
-    )
+    max_usd = args.max_usd
+    max_shots = args.max_shots
+    if args.smoke:
+        max_usd = min(max_usd, SMOKE_MAX_USD)
+        max_shots = min(max_shots or SMOKE_MAX_SHOTS, SMOKE_MAX_SHOTS)
+    try:
+        summary = run_production(
+            storyboard_path=args.storyboard,
+            out_dir=args.out,
+            max_usd=max_usd,
+            ledger_path=args.ledger,
+            force_mock=args.mock,
+            charge_mock_budget=args.charge_mock_budget,
+            render_mp4=args.render,
+            max_palette_delta=args.max_delta,
+            audio_bed_path=args.audio,
+            live=args.live,
+            max_shots=max_shots,
+        )
+    except (CreditCapExceededError, ValueError, RuntimeError) as exc:
+        message = str(exc)
+        secret = os.environ.get("BFL_API_KEY", "").strip()
+        if len(secret) >= 6:
+            message = message.replace(secret, "[redacted]")
+        print(message, file=sys.stderr)
+        return 2
     print(json.dumps(summary, indent=2))
     return 0 if summary["all_consistency_passed"] else 2
 

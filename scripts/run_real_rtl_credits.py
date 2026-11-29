@@ -13,10 +13,12 @@ import math
 import os
 from pathlib import Path
 import shlex
+import shutil
 import struct
+import subprocess
 import sys
 import wave
-from typing import Mapping
+from typing import Iterable, Mapping, Optional
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -25,12 +27,14 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.bfl_client import (
     BFLClient,
     BFLConfig,
+    BFLSubmitUncertainError,
     CreditCapExceededError,
     CreditCapLedger,
     GenerationResult,
     _latest_rows,
-    estimate_shot_cost_usd,
+    planned_shot_cost_usd,
 )
+from src.consistency import check_shot_consistency
 from src.storyboard import (
     CharacterRef,
     FluxModel,
@@ -146,7 +150,15 @@ def shot_role(shot_id: str) -> str:
 
 
 def package_cost_usd(storyboard: Storyboard) -> float:
-    return round(sum(estimate_shot_cost_usd(shot.model) for shot in storyboard.shots), 6)
+    """Planned spend. Every shot after the anchor chains the anchor as a reference."""
+    anchor_id = storyboard.shots[0].shot_id if storyboard.shots else None
+    return round(
+        sum(
+            planned_shot_cost_usd(shot, has_reference=shot.shot_id != anchor_id)
+            for shot in storyboard.shots
+        ),
+        6,
+    )
 
 
 def assert_hard_cap(max_usd: float) -> float:
@@ -182,18 +194,70 @@ def dry_run_ledger_path(out_dir: Path) -> Path:
     return out_dir / "credit_ledger.dry-run.jsonl"
 
 
+ARTIFACT_EXTENSIONS = (".png", ".jpg", ".webp", ".mp4")
+FALLBACK_REQUEST_ID = "fallback-ffmpeg_push_in"
+
+
 def shot_artifact_path(frames_dir: Path, shot_id: str) -> Path:
+    """Base path handed to the client. It renames the file to the sniffed extension."""
     return frames_dir / f"{shot_id}.png"
 
 
 def artifact_is_valid(path: Path) -> bool:
-    """A finished still is a PNG. A finished video sample may be an MP4 in that path."""
+    """A finished sample is a PNG, JPEG, WebP or MP4, judged by magic bytes, not name."""
     if not path.is_file() or path.stat().st_size < 32:
         return False
     head = path.read_bytes()[:16]
-    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+    if head.startswith(b"\x89PNG\r\n\x1a\n") or head.startswith(b"\xff\xd8\xff"):
+        return True
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return True
     return b"ftyp" in head
+
+
+def find_shot_artifact(frames_dir: Path, shot_id: str) -> Optional[Path]:
+    """The billed sample for a shot under any extension BFL may have sent."""
+    for extension in ARTIFACT_EXTENSIONS:
+        candidate = frames_dir / f"{shot_id}{extension}"
+        if artifact_is_valid(candidate):
+            return candidate
+    return None
+
+
+def render_push_in(
+    still: Path,
+    out_mp4: Path,
+    duration_sec: float,
+    fps: int = 24,
+    width: int = 1920,
+    height: int = 1080,
+) -> bool:
+    """Render a slow ffmpeg zoompan push-in from a still. False when ffmpeg is missing or fails."""
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None or not still.is_file():
+        return False
+    frames = max(1, int(round(duration_sec * fps)))
+    vf = (
+        f"scale={width * 2}:{height * 2}:force_original_aspect_ratio=increase,"
+        f"crop={width * 2}:{height * 2},"
+        f"zoompan=z='min(zoom+0.0012,1.25)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        f":d={frames}:s={width}x{height}:fps={fps},setsar=1"
+    )
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg, "-y", "-v", "error", "-loop", "1", "-i", str(still),
+                "-vf", vf, "-frames:v", str(frames), "-t", f"{duration_sec:.3f}",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", str(fps), str(out_mp4),
+            ],
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and artifact_is_valid(out_mp4)
 
 
 class LiveCreditLedger(CreditCapLedger):
@@ -224,8 +288,8 @@ def resume_live_result(
     frames_dir: Path,
 ) -> GenerationResult | None:
     """Return a prior billed shot when its artifact is still valid. Does not record."""
-    path = shot_artifact_path(frames_dir, shot.shot_id)
-    if not artifact_is_valid(path):
+    path = find_shot_artifact(frames_dir, shot.shot_id)
+    if path is None:
         return None
     ready = [
         entry
@@ -288,8 +352,14 @@ def write_cinema_script(
     script_path: Path,
     output_mp4: Path,
 ) -> str:
-    """Write a 1080p24 ffmpeg cut. Stills are held. A real mp4 sample is concatenated."""
+    """Write a 1080p24 ffmpeg cut. Stills are held. A real mp4 sample is concatenated.
+
+    Shots with no result (failed) are left out of the cut instead of aborting it.
+    """
     by_id = {result.shot_id: result for result in results}
+    included = [shot for shot in storyboard.shots if shot.shot_id in by_id]
+    if not included:
+        raise RuntimeError("No finished shots to cut")
     script_path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "#!/usr/bin/env bash",
@@ -298,7 +368,7 @@ def write_cinema_script(
     ]
     filter_parts: list[str] = []
     concat_inputs: list[str] = []
-    for index, shot in enumerate(storyboard.shots):
+    for index, shot in enumerate(included):
         artifact = by_id[shot.shot_id].artifact_path
         if _is_mp4(artifact):
             lines.append(
@@ -313,12 +383,12 @@ def write_cinema_script(
             f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24[v{index}]"
         )
         concat_inputs.append(f"[v{index}]")
-    audio_index = len(storyboard.shots)
-    duration = storyboard.total_duration_sec
+    audio_index = len(included)
+    duration = round(sum(shot.duration_sec for shot in included), 3)
     bed_path = write_program_bed(script_path.parent / "program_bed.wav", duration)
     lines.append(f"  -t {duration:.3f} -i {shlex.quote(str(bed_path))} \\")
     filter_parts.append(
-        f"{''.join(concat_inputs)}concat=n={len(storyboard.shots)}:v=1:a=0[vout]"
+        f"{''.join(concat_inputs)}concat=n={len(included)}:v=1:a=0[vout]"
     )
     filter_parts.append(
         f"[{audio_index}:a]aformat=channel_layouts=stereo:sample_rates=48000,"
@@ -350,18 +420,33 @@ def render_workflow_note(
     results: list[GenerationResult],
     ffmpeg_script: Path,
     ffmpeg_body: str,
+    shot_status: Optional[Mapping[str, dict]] = None,
 ) -> str:
     by_id = {result.shot_id: result for result in results}
+    shot_status = shot_status or {}
     anchor = storyboard.shots[0]
     anchor_result = by_id[anchor.shot_id]
     rows = []
     diffs = []
     for shot in storyboard.shots:
-        result = by_id[shot.shot_id]
+        info = shot_status.get(shot.shot_id, {})
+        result = by_id.get(shot.shot_id)
+        if result is None:
+            rows.append(
+                f"- {shot.shot_id} ({shot_role(shot.shot_id)}): model `{shot.model.value}`, "
+                f"seed {shot.seed}, FAILED: {info.get('error', 'unknown error')}"
+            )
+            continue
+        extras = ""
+        if info.get("anchor_drift") is not None:
+            extras += f", anchor drift {info['anchor_drift']:.3f}"
+        if info.get("fallback"):
+            extras += f", fallback `{info['fallback']}` (not a FLUX video sample)"
         rows.append(
             f"- {shot.shot_id} ({shot_role(shot.shot_id)}): model `{shot.model.value}`, "
             f"seed {shot.seed}, request_id `{result.request_id}`, "
             f"reference `{result.reference_chained_from or 'none'}`, file `{result.artifact_path}`"
+            f"{extras}"
         )
         if shot.shot_id != anchor.shot_id:
             diffs.append(f"- {shot.shot_id}: {prompt_diff(anchor.prompt, shot.prompt)}")
@@ -396,6 +481,39 @@ def _redact(text: str, secret: str) -> str:
     return text.replace(secret, "[redacted]")
 
 
+class ResubmitBlockedError(RuntimeError):
+    """A shot's last POST got no answer. Posting again could bill it twice."""
+
+
+def _video_fallback(shot: ShotSpec, anchor_frame: Path, frames_dir: Path) -> Optional[GenerationResult]:
+    """Stand-in for a failed FLUX video shot: an ffmpeg push-in on the anchor, or a held anchor.
+
+    Labelled in the manifest as a fallback, never as a FLUX video sample. The file
+    name is not one resume treats as a billed sample, so a later run still tries BFL.
+    """
+    out_mp4 = frames_dir / f"{shot.shot_id}.fallback.mp4"
+    if render_push_in(anchor_frame, out_mp4, shot.duration_sec, fps=shot.fps, width=shot.width, height=shot.height):
+        path, label = out_mp4, "ffmpeg_push_in"
+    elif anchor_frame.is_file():
+        path, label = anchor_frame, "anchor_hold"
+    else:
+        return None
+    return GenerationResult(
+        shot_id=shot.shot_id,
+        model=shot.model.value,
+        request_id=FALLBACK_REQUEST_ID if label == "ffmpeg_push_in" else "fallback-anchor_hold",
+        status="Fallback",
+        artifact_path=path,
+        width=shot.width,
+        height=shot.height,
+        seed=shot.seed,
+        mocked=False,
+        estimated_cost_usd=0.0,
+        reference_chained_from=CHARACTER_ID,
+        metadata={"fallback": label},
+    )
+
+
 def run_rtl_credits(
     out_dir: Path,
     *,
@@ -404,6 +522,7 @@ def run_rtl_credits(
     env: Mapping[str, str] | None = None,
     client: BFLClient | None = None,
     template_path: Path = TEMPLATE_PATH,
+    resubmit: Optional[Iterable[str]] = None,
 ) -> dict[str, object]:
     """Generate the RTL package and write manifest, ledger, note, and ffmpeg script."""
     cap = assert_hard_cap(max_usd)
@@ -443,57 +562,131 @@ def run_rtl_credits(
 
     frames_dir = out_dir / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
+    resubmit_ids = set(resubmit or ())
+    anchor_id = storyboard.shots[0].shot_id
     results: list[GenerationResult] = []
+    shot_status: dict[str, dict] = {}
     previous_frames: dict[str, Path] = {}
     for shot in storyboard.shots:
-        resumed = resume_live_result(live_ledger, shot, frames_dir)
-        pending = latest_live_entry(live_ledger, shot.shot_id)
-        if resumed is not None:
-            result = resumed
-        elif pending is not None and pending.get("status") == "Pending" and pending.get("polling_url"):
-            result = client.poll_accepted_job(
-                shot=shot,
-                artifact_path=shot_artifact_path(frames_dir, shot.shot_id),
-                request_id=str(pending["request_id"]),
-                polling_url=str(pending["polling_url"]),
-                estimated_cost_usd=float(pending.get("estimated_cost_usd", 0.0)),
-                reference_chained_from=None if shot.shot_id == "RTL_ANCHOR" else CHARACTER_ID,
-            )
-        else:
-            result = client.generate_shot(
-                shot=shot,
-                out_dir=frames_dir,
-                characters=storyboard.characters,
-                previous_frames=previous_frames,
-            )
+        role = shot_role(shot.shot_id)
+        status: dict = {"status": "ready"}
+        try:
+            resumed = resume_live_result(live_ledger, shot, frames_dir)
+            pending = latest_live_entry(live_ledger, shot.shot_id)
+            if resumed is not None:
+                result = resumed
+                status["resumed"] = True
+            elif pending is not None and pending.get("status") == "Pending" and pending.get("polling_url"):
+                result = client.poll_accepted_job(
+                    shot=shot,
+                    artifact_path=shot_artifact_path(frames_dir, shot.shot_id),
+                    request_id=str(pending["request_id"]),
+                    polling_url=str(pending["polling_url"]),
+                    estimated_cost_usd=float(pending.get("estimated_cost_usd", 0.0)),
+                    reference_chained_from=None if shot.shot_id == anchor_id else CHARACTER_ID,
+                )
+            elif (
+                pending is not None
+                and pending.get("status") == "SubmitUncertain"
+                and shot.shot_id not in resubmit_ids
+            ):
+                raise ResubmitBlockedError(
+                    f"Shot '{shot.shot_id}' has an unanswered POST in the ledger. It may be billed. "
+                    f"Check the BFL dashboard, then rerun with --resubmit {shot.shot_id}."
+                )
+            else:
+                result = client.generate_shot(
+                    shot=shot,
+                    out_dir=frames_dir,
+                    characters=storyboard.characters,
+                    previous_frames=previous_frames,
+                )
+        except (CreditCapExceededError, BFLSubmitUncertainError):
+            # Out of budget, or the network is down mid-POST: stop spending now.
+            raise
+        except Exception as exc:  # noqa: BLE001 - one bad shot must not lose the paid ones
+            if shot.shot_id == anchor_id:
+                # Every later shot chains the anchor. Without it they would be wasted spend.
+                raise
+            error = _redact(f"{type(exc).__name__}: {exc}", api_key)[:400]
+            fallback = None
+            if role == "flux_video" and anchor_id in previous_frames:
+                fallback = _video_fallback(shot, previous_frames[anchor_id], frames_dir)
+            if fallback is None:
+                shot_status[shot.shot_id] = {"status": "failed", "error": error}
+                continue
+            result = fallback
+            status = {
+                "status": "fallback",
+                "fallback": result.metadata["fallback"],
+                "fallback_reason": error,
+            }
         results.append(result)
-        previous_frames.setdefault(CHARACTER_ID, result.artifact_path)
+        shot_status[shot.shot_id] = status
+        if shot.shot_id == anchor_id:
+            previous_frames.setdefault(CHARACTER_ID, result.artifact_path)
+            previous_frames.setdefault(anchor_id, result.artifact_path)
+
+    # Continuity guard: every still is compared with the anchor frame it chains from.
+    anchor_frame = previous_frames.get(anchor_id)
+    by_id = {result.shot_id: result for result in results}
+    for shot in storyboard.shots:
+        result = by_id.get(shot.shot_id)
+        if result is None or _is_mp4(result.artifact_path):
+            continue
+        try:
+            report = check_shot_consistency(
+                image_path=result.artifact_path,
+                shot=shot,
+                characters=storyboard.characters,
+                anchor_image_path=anchor_frame if shot.shot_id != anchor_id else None,
+            )
+        except Exception as exc:  # noqa: BLE001 - QA must not hide a paid frame
+            shot_status[shot.shot_id]["consistency"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+            continue
+        shot_status[shot.shot_id]["consistency"] = report.to_dict()
+        shot_status[shot.shot_id]["anchor_drift"] = report.anchor_drift
 
     output_mp4 = out_dir / "master_1080p24.mp4"
     ffmpeg_script = out_dir / "render_rtl_1080p24.sh"
     ffmpeg_body = write_cinema_script(storyboard, results, ffmpeg_script, output_mp4)
 
     shots_payload = []
-    for shot, result in zip(storyboard.shots, results):
-        shots_payload.append(
-            {
-                "shot_id": shot.shot_id,
-                "role": shot_role(shot.shot_id),
-                "scene_title": shot.scene_title,
-                "flux_model": shot.model.value,
-                "seed": shot.seed,
-                "duration_sec": shot.duration_sec,
-                "resolution": f"{shot.width}x{shot.height}",
-                "fps": shot.fps,
-                "prompt": shot.prompt,
-                "prompt_diff_from_anchor": prompt_diff(storyboard.shots[0].prompt, shot.prompt),
-                "request_id": result.request_id,
-                "mocked": result.mocked,
-                "estimated_cost_usd": result.estimated_cost_usd,
-                "reference_chained_from": result.reference_chained_from,
-                "artifact_path": str(result.artifact_path),
-            }
-        )
+    for shot in storyboard.shots:
+        result = by_id.get(shot.shot_id)
+        info = shot_status.get(shot.shot_id, {"status": "failed"})
+        row: dict[str, object] = {
+            "shot_id": shot.shot_id,
+            "role": shot_role(shot.shot_id),
+            "scene_title": shot.scene_title,
+            "flux_model": shot.model.value,
+            "seed": shot.seed,
+            "duration_sec": shot.duration_sec,
+            "resolution": f"{shot.width}x{shot.height}",
+            "fps": shot.fps,
+            "prompt": shot.prompt,
+            "prompt_diff_from_anchor": prompt_diff(storyboard.shots[0].prompt, shot.prompt),
+            "status": info["status"],
+            "request_id": result.request_id if result else None,
+            "mocked": result.mocked if result else None,
+            "estimated_cost_usd": result.estimated_cost_usd if result else None,
+            "reference_chained_from": result.reference_chained_from if result else None,
+            "artifact_path": str(result.artifact_path) if result else None,
+        }
+        for key in ("error", "fallback", "fallback_reason", "consistency", "resumed"):
+            if key in info:
+                row[key] = info[key]
+        shots_payload.append(row)
+    failed_shots = [row["shot_id"] for row in shots_payload if row["status"] == "failed"]
+    consistency_rows = [
+        row["consistency"]
+        for row in shots_payload
+        if isinstance(row.get("consistency"), dict) and "passed" in row["consistency"]
+    ]
+    all_consistency_passed = bool(consistency_rows) and all(
+        bool(item["passed"]) for item in consistency_rows
+    )
+    cut_duration = round(sum(shot.duration_sec for shot in storyboard.shots if shot.shot_id in by_id), 3)
     manifest = {
         "project_title": storyboard.project_title,
         "track": storyboard.track.value,
@@ -505,7 +698,10 @@ def run_rtl_credits(
         "total_spent_usd": spend_ledger.total_spent_usd,
         "target_fps": 24,
         "resolution": "1920x1080",
-        "total_duration_sec": storyboard.total_duration_sec,
+        "total_duration_sec": cut_duration,
+        "planned_duration_sec": storyboard.total_duration_sec,
+        "failed_shots": failed_shots,
+        "all_consistency_passed": all_consistency_passed,
         "anchor_count": sum(1 for row in shots_payload if row["role"] == "character_anchor"),
         "cinema_still_count": sum(1 for row in shots_payload if row["role"] == "cinema_still"),
         "video_count": sum(1 for row in shots_payload if row["role"] == "flux_video"),
@@ -545,6 +741,7 @@ def run_rtl_credits(
         results=results,
         ffmpeg_script=ffmpeg_script,
         ffmpeg_body=ffmpeg_body,
+        shot_status=shot_status,
     )
     note_path = out_dir / "RTL_WORKFLOW_NOTE.md"
     note_path.write_text(note, encoding="utf-8")
@@ -563,7 +760,9 @@ def run_rtl_credits(
         "manifest": str(manifest_path),
         "workflow_note": str(note_path),
         "ffmpeg_script": str(ffmpeg_script),
-        "total_duration_sec": storyboard.total_duration_sec,
+        "total_duration_sec": cut_duration,
+        "failed_shots": failed_shots,
+        "all_consistency_passed": all_consistency_passed,
     }
     if api_key:
         encoded = json.dumps(summary)
@@ -589,6 +788,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=TEMPLATE_PATH,
         help="One-page workflow note template.",
     )
+    parser.add_argument(
+        "--resubmit",
+        action="append",
+        default=[],
+        metavar="SHOT_ID",
+        help="Allow a new POST for a shot whose last POST got no answer (check the BFL dashboard first).",
+    )
     return parser
 
 
@@ -600,14 +806,15 @@ def main(argv: list[str] | None = None) -> int:
             live=args.live,
             max_usd=args.max_usd,
             template_path=args.template,
+            resubmit=args.resubmit,
         )
-    except (CreditCapExceededError, ValueError, RuntimeError) as exc:
+    except (CreditCapExceededError, ValueError, RuntimeError, OSError) as exc:
         secret = os.environ.get("BFL_API_KEY", "").strip()
         message = _redact(str(exc), secret)
         print(message, file=sys.stderr)
         return 2
     print(json.dumps(summary, indent=2))
-    return 0
+    return 3 if summary.get("failed_shots") else 0
 
 
 if __name__ == "__main__":

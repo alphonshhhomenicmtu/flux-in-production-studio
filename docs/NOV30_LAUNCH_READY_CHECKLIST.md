@@ -15,7 +15,7 @@ No commit and no push. No live BFL call. The key was not printed.
 | Check | Result |
 | --- | --- |
 | `uv run --with pytest pytest -q` | **30 passed** in 2.41s (30 collected). Same pass count as the README line from 2026-11-27. That line quotes 0.92s; this machine took 2.41s. |
-| `scripts/run_real_rtl_credits.py --out /tmp/flux-rtl-dry --max-usd 250` | Exit 0. Mode `dry-run`. 1 anchor + 4 stills + 1 video. Duration **36.0s**. All 6 request ids start with `mock-`. Estimated package **$0.73** under the **$250** hard cap. FFmpeg plan is `1920:1080`, `fps=24`, `loudnorm=I=-14.0`. |
+| `scripts/run_real_rtl_credits.py --out /tmp/flux-rtl-dry --max-usd 250` | Exit 0. Mode `dry-run`. 1 anchor + 4 stills + 1 video. Duration **36.0s**. All 6 request ids start with `mock-`. Estimated package **$0.73** (now **$0.85** with the per-megapixel FLUX.2 estimate, 2026-11-29) under the **$250** hard cap. FFmpeg plan is `1920:1080`, `fps=24`, `loudnorm=I=-14.0`. |
 | Same script with `--live` and no `BFL_API_KEY` | Exit 2. Message: `BFL_API_KEY is required with --live. Refusing to fall back to a mock spend.` |
 | CJK scan of `*.md`, `*.html`, `*.js`, `*.css`, `*.py`, `*.json` | **0 hits**. |
 
@@ -60,7 +60,7 @@ Dry-run ledger records the simulated **$0.73** as `total_spent_usd`. The note sa
 
 1. Claim the **$300** FLUX credits in the Encode / BFL portal. Put the key only in the shell environment, never in git.
 2. Download the Babelsberg 14s plate and Gaussian splat before any public "live plate" line stays up.
-3. Run `uv run python scripts/run_real_rtl_credits.py --out dist/rtl-live --live --max-usd 250` only after the key is set. Confirm request ids are not `mock-` and the ledger dollars match the BFL dashboard.
+3. Smoke first: `uv run python scripts/run_real_rtl_credits.py --out dist/rtl-live --live --max-usd 5` only after the key is set. Confirm request ids are not `mock-`, check image size and format, and check the ledger against the BFL dashboard. Re-run the same command: the ledger must show zero new POSTs. Raise `--max-usd` only after that. Exit code 3 means some shots failed (see `status` in `shot_manifest.json`).
 4. Retitle or replace YouTube `ravl_6X0nKE` if the cut is still the pre-plate assembly. Replace the Drive link with a file that opens logged out, or drop it.
 5. Point Pages `measured_lufs` at a real ebur128 number, and either show the 6-shot RTL package or label the 8s board as a preview.
 6. Submit before **2026-12-11 23:59 CET** (`PLAN.md`). Deadline was not changed in this audit.

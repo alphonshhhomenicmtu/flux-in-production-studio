@@ -7,11 +7,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import struct
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 from urllib import error as urlerror
 from urllib import request as urlrequest
 import zlib
@@ -19,12 +20,88 @@ import zlib
 from src.storyboard import CharacterRef, FluxModel, ShotSpec
 
 
+# Flat per-call estimates. VERIFY against docs.bfl.ai pricing before a billed run.
 MODEL_COST_USD: dict[str, float] = {
     FluxModel.FLUX_PRO_1_1_ULTRA.value: 0.06,
     FluxModel.FLUX_KONTEXT_PRO.value: 0.04,
     FluxModel.FLUX_2_PRO.value: 0.05,
     FluxModel.FLUX_3_VIDEO.value: 0.50,
 }
+
+# FLUX.2 [pro] is billed per megapixel, and reference images add to the bill.
+# These rates are a conservative (high) estimate. VERIFY on docs.bfl.ai.
+FLUX2_FIRST_MP_USD = 0.03
+FLUX2_EXTRA_MP_USD = 0.015
+
+# Statuses that mean "still working". Anything else that is not Ready is terminal,
+# including "Request Moderated", "Content Moderated", "Task not found" and "Error".
+IN_PROGRESS_STATUSES = frozenset({"Pending", "Queued", "Processing"})
+
+# Models that send their output as a still image and accept output_format.
+STILL_MODELS = frozenset(
+    {FluxModel.FLUX_2_PRO, FluxModel.FLUX_KONTEXT_PRO, FluxModel.FLUX_PRO_1_1_ULTRA}
+)
+
+# FLUX.2 width and height must be multiples of 16 (1080 is not).
+FLUX2_DIMENSION_MULTIPLE = 16
+
+
+class BFLAPIError(RuntimeError):
+    """The BFL API answered with an HTTP error. The body is kept, with the key redacted."""
+
+    def __init__(self, message: str, status_code: Optional[int] = None, body: str = "") -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.body = body
+
+
+class BFLSubmitUncertainError(RuntimeError):
+    """The submit POST got no usable answer. The job may be accepted and billed."""
+
+
+class BFLTerminalStatusError(RuntimeError):
+    """Polling returned a terminal non-Ready status (moderated, not found, error)."""
+
+    def __init__(self, message: str, status: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class SampleDownloadError(RuntimeError):
+    """The job is Ready but the signed sample URL could not be downloaded."""
+
+
+def sniff_media_extension(data: bytes) -> Optional[str]:
+    """Return the real file extension for a downloaded sample, from its magic bytes."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return ".mp4"
+    return None
+
+
+def round_up_to_multiple(value: int, multiple: int = FLUX2_DIMENSION_MULTIPLE) -> int:
+    """Round a pixel dimension up to the next multiple (1080 -> 1088)."""
+    if value <= 0:
+        raise ValueError(f"dimension must be positive, got {value}")
+    return int(math.ceil(value / multiple) * multiple)
+
+
+def aspect_ratio_string(width: int, height: int) -> str:
+    """Reduce width x height to the "W:H" string Kontext and Ultra expect."""
+    divisor = math.gcd(int(width), int(height)) or 1
+    return f"{int(width) // divisor}:{int(height) // divisor}"
+
+
+def requested_dimensions(shot: ShotSpec) -> tuple[int, int]:
+    """Pixel size actually sent to BFL for a shot (FLUX.2 rounds to multiples of 16)."""
+    if shot.model == FluxModel.FLUX_2_PRO:
+        return round_up_to_multiple(shot.width), round_up_to_multiple(shot.height)
+    return shot.width, shot.height
 
 
 def _latest_rows(entries: list[dict[str, Any]], *, skip_mock: bool = False) -> list[dict[str, Any]]:
@@ -42,10 +119,33 @@ def _latest_rows(entries: list[dict[str, Any]], *, skip_mock: bool = False) -> l
     return anonymous + list(latest.values())
 
 
-def estimate_shot_cost_usd(model: FluxModel | str) -> float:
-    """Return estimated USD cost for a single BFL FLUX API generation call."""
+def estimate_shot_cost_usd(
+    model: FluxModel | str,
+    width: Optional[int] = None,
+    height: Optional[int] = None,
+    reference_count: int = 0,
+) -> float:
+    """Return estimated USD cost for a single BFL FLUX API generation call.
+
+    Without dimensions this is the flat table. With dimensions, FLUX.2 [pro] is
+    priced per started output megapixel plus the same rate per reference image,
+    each reference assumed to be the size of the output (the chained anchor is).
+    """
     key = model.value if isinstance(model, FluxModel) else str(model)
+    if key == FluxModel.FLUX_2_PRO.value and width and height:
+        megapixels = max(1, math.ceil(width * height / 1_000_000))
+        cost = FLUX2_FIRST_MP_USD + FLUX2_EXTRA_MP_USD * (megapixels - 1)
+        cost += FLUX2_EXTRA_MP_USD * megapixels * max(0, int(reference_count))
+        return round(cost, 6)
     return MODEL_COST_USD.get(key, 0.05)
+
+
+def planned_shot_cost_usd(shot: ShotSpec, has_reference: bool) -> float:
+    """Cost estimate the client books for one shot, from the payload it will send."""
+    width, height = requested_dimensions(shot)
+    return estimate_shot_cost_usd(
+        shot.model, width, height, reference_count=1 if has_reference else 0
+    )
 
 
 class CreditCapExceededError(RuntimeError):
@@ -112,6 +212,7 @@ class CreditCapLedger:
         mocked: bool,
         status: str = "Ready",
         polling_url: str | None = None,
+        **extra: Any,
     ) -> dict[str, Any]:
         """Append a generation cost entry to the JSONL ledger."""
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +237,9 @@ class CreditCapLedger:
         }
         if polling_url:
             entry["polling_url"] = polling_url
+        for key, value in extra.items():
+            if value is not None and key not in entry:
+                entry[key] = value
         self._entries.append(entry)
         with self.ledger_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
@@ -213,6 +317,54 @@ def write_solid_png(
     )
     path.write_bytes(png_bytes)
     return path
+
+
+def build_model_payload(
+    shot: ShotSpec,
+    *,
+    prompt: str,
+    reference_b64: Optional[str] = None,
+    output_format: str = "png",
+) -> dict[str, Any]:
+    """Build the request body for one model. Each endpoint has its own schema.
+
+    - flux-2-pro: width/height in multiples of 16, reference as input_image.
+    - flux-kontext-pro: aspect_ratio (no width/height), reference as input_image.
+    - flux-pro-1.1-ultra: aspect_ratio + raw, reference as image_prompt.
+    - flux-3-video: aspect_ratio + duration, anchor as input_image (VERIFY name and schema).
+
+    Still models ask for PNG explicitly, because BFL's default output is JPEG.
+    """
+    base: dict[str, Any] = {"prompt": prompt, "seed": shot.seed, "safety_tolerance": 2}
+    aspect = aspect_ratio_string(shot.width, shot.height)
+    if shot.model == FluxModel.FLUX_2_PRO:
+        width, height = requested_dimensions(shot)
+        payload = {**base, "width": width, "height": height, "output_format": output_format}
+        if reference_b64:
+            payload["input_image"] = reference_b64
+        return payload
+    if shot.model == FluxModel.FLUX_KONTEXT_PRO:
+        payload = {
+            **base,
+            "aspect_ratio": aspect,
+            "output_format": output_format,
+            "prompt_upsampling": False,
+        }
+        if reference_b64:
+            payload["input_image"] = reference_b64
+        return payload
+    if shot.model == FluxModel.FLUX_PRO_1_1_ULTRA:
+        payload = {**base, "aspect_ratio": aspect, "raw": False, "output_format": output_format}
+        if reference_b64:
+            payload["image_prompt"] = reference_b64
+            payload["image_prompt_strength"] = 0.35
+        return payload
+    if shot.model == FluxModel.FLUX_3_VIDEO:
+        payload = {**base, "aspect_ratio": aspect, "duration": shot.duration_sec}
+        if reference_b64:
+            payload["input_image"] = reference_b64
+        return payload
+    raise ValueError(f"No payload schema for model {shot.model!r}")
 
 
 class BFLClient:
@@ -307,26 +459,19 @@ class BFLClient:
         if anchor_notes:
             prompt_parts.append("Continuity anchors: " + "; ".join(anchor_notes))
 
-        payload: dict[str, Any] = {
-            "prompt": ". ".join(prompt_parts) + ".",
-            "width": shot.width,
-            "height": shot.height,
-            "seed": shot.seed,
-            "safety_tolerance": 2,
-        }
-
         ref_path, ref_label = self._resolve_reference_image(
             shot, characters=characters, previous_frames=previous_frames
         )
-        if ref_path is not None and shot.model in {
-            FluxModel.FLUX_KONTEXT_PRO,
-            FluxModel.FLUX_2_PRO,
-            FluxModel.FLUX_PRO_1_1_ULTRA,
-        }:
-            encoded = base64.b64encode(ref_path.read_bytes()).decode("ascii")
-            payload["input_image"] = encoded
+        reference_b64 = (
+            base64.b64encode(ref_path.read_bytes()).decode("ascii")
+            if ref_path is not None
+            else None
+        )
+        payload = build_model_payload(
+            shot, prompt=". ".join(prompt_parts) + ".", reference_b64=reference_b64
+        )
+        return payload, (ref_label if reference_b64 is not None else None)
 
-        return payload, ref_label
 
     def generate_shot(
         self,
@@ -335,21 +480,24 @@ class BFLClient:
         characters: dict[str, CharacterRef] | None = None,
         previous_frames: dict[str, Path] | None = None,
     ) -> GenerationResult:
-        """Generate a keyframe (or mock frame) for the given ShotSpec."""
+        """Generate a keyframe (or mock frame) for the given ShotSpec.
+
+        The live path saves the sample under its real extension (.png, .jpg,
+        .webp or .mp4), so the returned artifact_path may not end in .png.
+        """
         out_dir.mkdir(parents=True, exist_ok=True)
         artifact_path = out_dir / f"{shot.shot_id}.png"
 
+        payload, ref_label = self.build_payload(
+            shot, characters=characters, previous_frames=previous_frames
+        )
         estimated_cost = (
-            estimate_shot_cost_usd(shot.model)
+            planned_shot_cost_usd(shot, has_reference=ref_label is not None)
             if (not self.config.mock_mode or self.config.charge_mock_budget)
             else 0.0
         )
         if self.ledger is not None:
             self.ledger.assert_within_budget(shot.shot_id, shot.model.value, estimated_cost)
-
-        payload, ref_label = self.build_payload(
-            shot, characters=characters, previous_frames=previous_frames
-        )
 
         if self.config.mock_mode:
             rgb = self._mock_rgb_for_shot(shot, characters=characters)
@@ -406,23 +554,135 @@ class BFLClient:
                 estimated_cost_usd=estimated_cost,
                 mocked=False,
                 status=result.status,
+                provider_cost=result.metadata.get("provider_cost"),
             )
         return result
 
+    # ------------------------------------------------------------------ HTTP
+
+    def _redact(self, text: str) -> str:
+        secret = os.environ.get(self.config.api_key_env, "").strip()
+        if len(secret) >= 6:
+            text = text.replace(secret, "[redacted]")
+        return text
+
+    def _http_error_body(self, exc: urlerror.HTTPError) -> str:
+        try:
+            raw = exc.read() or b""
+        except Exception:  # noqa: BLE001 - a broken error body must not hide the status
+            raw = b""
+        return self._redact(raw.decode("utf-8", errors="replace"))[:2000]
+
+    def _retry_after_sec(self, exc: urlerror.HTTPError, fallback: float) -> float:
+        header = None
+        if exc.headers is not None:
+            header = exc.headers.get("Retry-After")
+        try:
+            value = float(header) if header is not None else fallback
+        except (TypeError, ValueError):
+            value = fallback
+        return max(0.0, min(value, self.config.max_poll_interval_sec * 4))
+
     def _request_json_with_retry(self, req: urlrequest.Request, timeout: float = 30.0) -> dict[str, Any]:
+        """GET with retries. Safe to repeat because it never creates a job.
+
+        4xx other than 429 is final and raised with the response body. 429 honours
+        Retry-After. 5xx, network errors and bad JSON are retried with backoff.
+        """
         last_err: Exception | None = None
         delay = max(0.05, self.config.poll_interval_sec)
-        for attempt in range(max(1, self.config.max_retries)):
+        attempts = max(1, self.config.max_retries)
+        for attempt in range(attempts):
+            wait = delay
             try:
                 with urlrequest.urlopen(req, timeout=timeout) as resp:
                     return json.loads(resp.read().decode("utf-8"))
-            except (urlerror.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except urlerror.HTTPError as exc:
+                body = self._http_error_body(exc)
+                if 400 <= exc.code < 500 and exc.code != 429:
+                    raise BFLAPIError(
+                        f"BFL API returned HTTP {exc.code} for {req.full_url}: {body}",
+                        status_code=exc.code,
+                        body=body,
+                    ) from None
+                if exc.code == 429:
+                    wait = self._retry_after_sec(exc, delay)
+                last_err = BFLAPIError(f"HTTP {exc.code}: {body}", status_code=exc.code, body=body)
+            except (urlerror.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
                 last_err = exc
-                if attempt + 1 >= self.config.max_retries:
-                    break
+            if attempt + 1 >= attempts:
+                break
+            self._sleep(wait)
+            delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
+        raise RuntimeError(f"BFL API request failed after retries: {last_err}") from last_err
+
+    def _submit_once(self, req: urlrequest.Request, shot_id: str) -> dict[str, Any]:
+        """POST a generation job exactly once.
+
+        A POST that times out may already be accepted and billed, so it is never
+        repeated. The only retry is HTTP 429, where BFL has refused the job.
+        """
+        attempts = max(1, self.config.max_retries)
+        delay = max(0.05, self.config.poll_interval_sec)
+        for attempt in range(attempts):
+            try:
+                with urlrequest.urlopen(req, timeout=30.0) as resp:
+                    raw = resp.read()
+            except urlerror.HTTPError as exc:
+                body = self._http_error_body(exc)
+                if exc.code == 429 and attempt + 1 < attempts:
+                    self._sleep(self._retry_after_sec(exc, delay))
+                    delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
+                    continue
+                hint = " (out of credits)" if exc.code == 402 else ""
+                raise BFLAPIError(
+                    f"BFL submit for shot '{shot_id}' was rejected with HTTP {exc.code}{hint}: {body}",
+                    status_code=exc.code,
+                    body=body,
+                ) from None
+            except (urlerror.URLError, TimeoutError, OSError) as exc:
+                raise BFLSubmitUncertainError(
+                    f"BFL submit for shot '{shot_id}' got no response ({self._redact(str(exc))}). "
+                    "The job may already be accepted and billed. Check the BFL dashboard before "
+                    "rerunning. This client will not POST it again on its own."
+                ) from None
+            try:
+                return json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise BFLSubmitUncertainError(
+                    f"BFL submit for shot '{shot_id}' returned a body that is not JSON. "
+                    "The job may already be accepted and billed. Check the BFL dashboard."
+                ) from None
+        raise BFLAPIError(f"BFL submit for shot '{shot_id}' stayed rate-limited (HTTP 429)", 429)
+
+    def _download_sample(self, sample_url: str, shot_id: str) -> bytes:
+        """Fetch the signed sample with 2 retries. 403/404/410 means it expired."""
+        attempts = 3
+        delay = max(0.05, self.config.poll_interval_sec)
+        last_err: Exception | None = None
+        for attempt in range(attempts):
+            try:
+                with urlrequest.urlopen(sample_url, timeout=60) as img_resp:
+                    return img_resp.read()
+            except urlerror.HTTPError as exc:
+                if exc.code in (403, 404, 410):
+                    raise SampleDownloadError(
+                        f"sample_expired: the signed sample URL for shot '{shot_id}' returned "
+                        f"HTTP {exc.code}. The ledger row stays Pending, so the next run polls "
+                        "the same job for a fresh URL instead of paying again."
+                    ) from None
+                last_err = exc
+            except (urlerror.URLError, TimeoutError, OSError) as exc:
+                last_err = exc
+            if attempt + 1 < attempts:
                 self._sleep(delay)
                 delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
-        raise RuntimeError(f"BFL API request failed after retries: {last_err}") from last_err
+        raise SampleDownloadError(
+            f"sample download failed for shot '{shot_id}' after {attempts} tries: {last_err}. "
+            "The ledger row stays Pending, so the next run polls the same job."
+        )
+
+    # ------------------------------------------------------------------ live
 
     def _generate_live(
         self,
@@ -444,10 +704,25 @@ class BFLClient:
             headers=headers,
             method="POST",
         )
-        submit_data = self._request_json_with_retry(submit_req, timeout=30.0)
+        try:
+            submit_data = self._submit_once(submit_req, shot.shot_id)
+        except BFLSubmitUncertainError:
+            if self.ledger is not None:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
+                self.ledger.record(
+                    shot_id=shot.shot_id,
+                    model=shot.model.value,
+                    request_id=f"uncertain-{shot.shot_id}-{stamp}",
+                    seed=shot.seed,
+                    estimated_cost_usd=estimated_cost_usd,
+                    mocked=False,
+                    status="SubmitUncertain",
+                )
+            raise
 
         polling_url = submit_data.get("polling_url")
         request_id = str(submit_data.get("id", "unknown"))
+        provider_cost = submit_data.get("cost")
         if not polling_url:
             raise RuntimeError(f"BFL API did not return polling_url for {shot.shot_id}")
         # The provider has accepted the job. Persist the id before download so a
@@ -462,8 +737,9 @@ class BFLClient:
                 mocked=False,
                 status="Pending",
                 polling_url=str(polling_url),
+                provider_cost=provider_cost,
             )
-        return self.poll_accepted_job(
+        result = self.poll_accepted_job(
             shot=shot,
             artifact_path=artifact_path,
             request_id=request_id,
@@ -472,6 +748,9 @@ class BFLClient:
             reference_chained_from=reference_chained_from,
             record_ready=False,
         )
+        if provider_cost is not None:
+            result.metadata["provider_cost"] = provider_cost
+        return result
 
     def poll_accepted_job(
         self,
@@ -497,14 +776,23 @@ class BFLClient:
             status = str(result.get("status", "Pending"))
             if status == "Ready":
                 sample_url = result["result"]["sample"]
-                with urlrequest.urlopen(sample_url, timeout=60) as img_resp:
-                    artifact_path.write_bytes(img_resp.read())
+                data = self._download_sample(sample_url, shot.shot_id)
+                extension = sniff_media_extension(data)
+                if extension is None:
+                    raise SampleDownloadError(
+                        f"sample for shot '{shot.shot_id}' is not PNG, JPEG, WebP or MP4 "
+                        f"(first bytes {data[:8]!r}). The ledger row stays Pending."
+                    )
+                final_path = artifact_path.with_suffix(extension)
+                temporary = final_path.with_name(final_path.name + ".part")
+                temporary.write_bytes(data)
+                temporary.replace(final_path)
                 generated = GenerationResult(
                     shot_id=shot.shot_id,
                     model=shot.model.value,
                     request_id=request_id,
                     status="Ready",
-                    artifact_path=artifact_path,
+                    artifact_path=final_path,
                     width=shot.width,
                     height=shot.height,
                     seed=shot.seed,
@@ -514,6 +802,7 @@ class BFLClient:
                     metadata={
                         "sample_url": sample_url,
                         "polls": polls,
+                        "format": extension.lstrip("."),
                         "reference_chained_from": reference_chained_from,
                         "resumed_pending": record_ready,
                     },
@@ -530,8 +819,23 @@ class BFLClient:
                         polling_url=polling_url,
                     )
                 return generated
-            if status in {"Error", "Failed"}:
-                raise RuntimeError(f"BFL generation failed for {shot.shot_id}: {result}")
+            if status not in IN_PROGRESS_STATUSES:
+                if self.ledger is not None:
+                    self.ledger.record(
+                        shot_id=shot.shot_id,
+                        model=shot.model.value,
+                        request_id=request_id,
+                        seed=shot.seed,
+                        estimated_cost_usd=estimated_cost_usd,
+                        mocked=False,
+                        status=status,
+                        polling_url=polling_url,
+                    )
+                detail = self._redact(json.dumps(result)[:1000])
+                raise BFLTerminalStatusError(
+                    f"BFL generation failed for {shot.shot_id}: status={status!r} {detail}",
+                    status=status,
+                )
             self._sleep(poll_delay)
             poll_delay = min(
                 self.config.max_poll_interval_sec,
