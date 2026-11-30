@@ -196,6 +196,183 @@ const PRODUCTIONS = {
 let activeTrackKey = "babelsberg";
 let selectedShotIdx = 0;
 
+// Written by `python -m src.cli eval` into web/eval-data.js. Never hand-edited.
+const EVAL = window.FLUXSPEC_EVAL || null;
+const EVAL_TRACK = { babelsberg: "studio_babelsberg", stortebeker: "rtl_stortebeker" };
+
+function esc(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function usd(value, digits) {
+  return "$" + Number(value).toFixed(digits);
+}
+
+function evalTrack() {
+  if (!EVAL) return null;
+  return EVAL.tracks.find((t) => t.track === EVAL_TRACK[activeTrackKey]) || null;
+}
+
+function renderModeBadge() {
+  const badge = document.getElementById("mode-badge");
+  const note = document.getElementById("mode-note");
+  if (!EVAL) {
+    badge.className = "mode-badge mode-offline";
+    badge.textContent = "OFFLINE · NO EVAL DATA";
+    note.textContent = "web/eval-data.js is missing. Run the eval command in the README.";
+    return;
+  }
+  const live = EVAL.mode === "live_bfl";
+  badge.className = "mode-badge " + (live ? "mode-live" : "mode-offline");
+  badge.textContent = live
+    ? "LIVE BFL API · " + EVAL.live_ledger.ready_shots + " READY SHOTS"
+    : "OFFLINE FIXTURE MODE · $0 SPENT · NO BFL CALLS";
+  note.textContent = EVAL.mode_note;
+}
+
+function verdictCell(value) {
+  const cls = value === "pass" ? "v-pass" : value === "fail" ? "v-fail" : "v-na";
+  const label = value === "pass" ? "PASS" : value === "fail" ? "FAIL" : "n/a";
+  return `<td class="v ${cls}">${label}</td>`;
+}
+
+function payloadHtml(payload, diff, side) {
+  const lines = Object.keys(payload).sort().map((k) => {
+    let cls = "";
+    if (side === "heaven" && diff.added.includes(k)) cls = "key-added";
+    if (diff.changed.includes(k)) cls = "key-changed";
+    return `<span class="${cls}">"${esc(k)}": ${esc(JSON.stringify(payload[k]))}</span>`;
+  });
+  return "{\n  " + lines.join(",\n  ") + "\n}";
+}
+
+function renderSpecDiff() {
+  const track = evalTrack();
+  const select = document.getElementById("spec-shot");
+  const board = document.getElementById("spec-scoreboard");
+  const panel = document.getElementById("spec-diff");
+  if (!track) {
+    select.innerHTML = "";
+    board.innerHTML = "";
+    panel.innerHTML = `<div class="muted">No eval data for this track.</div>`;
+    return;
+  }
+  const arms = track.arms;
+  board.innerHTML = `
+    <div class="score-box">
+      <div class="detail-label">Hell: naive single call</div>
+      <div class="score-value arm-hell">${arms.hell.checks_passed}/${arms.hell.checks_applicable}</div>
+      <div class="muted">spec checks · ${arms.hell.shots_all_pass}/${arms.hell.shots} shots clean</div>
+    </div>
+    <div class="score-box">
+      <div class="detail-label">Heaven: compiled payload</div>
+      <div class="score-value arm-heaven">${arms.heaven.checks_passed}/${arms.heaven.checks_applicable}</div>
+      <div class="muted">spec checks · ${arms.heaven.shots_all_pass}/${arms.heaven.shots} shots clean</div>
+    </div>
+    <div class="score-box">
+      <div class="detail-label">Artifact checks (fixtures)</div>
+      <div class="score-value">${arms.heaven_artifacts.checks_passed}/${arms.heaven_artifacts.checks_applicable}</div>
+      <div class="muted">format · size · byte-identical rerun · receipt · dE2000</div>
+    </div>
+  `;
+
+  const previous = Number(select.dataset.track === track.track ? select.value || 0 : 0);
+  select.innerHTML = track.shots
+    .map((s, i) => `<option value="${i}">${esc(s.shot_id)} · ${esc(s.model)}</option>`)
+    .join("");
+  select.dataset.track = track.track;
+  const idx = previous < track.shots.length ? previous : 0;
+  select.value = String(idx);
+  select.onchange = () => renderSpecDiff();
+  const shot = track.shots[idx];
+
+  const rows = Object.keys(EVAL.check_descriptions).map((key) => `
+    <tr>
+      <td><code>${esc(key)}</code><div class="muted">${esc(EVAL.check_descriptions[key])}</div></td>
+      ${verdictCell(shot.hell.checks[key])}
+      ${verdictCell(shot.heaven.checks[key])}
+    </tr>
+  `).join("");
+  const artifactRows = Object.keys(EVAL.artifact_check_descriptions).map((key) => `
+    <tr>
+      <td><code>${esc(key)}</code><div class="muted">${esc(EVAL.artifact_check_descriptions[key])}</div></td>
+      <td class="v v-na">&mdash;</td>
+      ${verdictCell(shot.artifact.checks[key])}
+    </tr>
+  `).join("");
+  const de = shot.artifact.anchor_de2000 !== undefined
+    ? ` · anchor ${esc(shot.artifact.anchor_hex)} dE2000 ${shot.artifact.anchor_de2000.toFixed(1)}`
+    : "";
+
+  panel.innerHTML = `
+    <div class="payload-grid">
+      <div class="payload-col">
+        <div class="shot-id arm-hell">HELL · ${shot.hell.passed}/${shot.hell.applicable} checks</div>
+        <pre>${payloadHtml(shot.hell.payload, shot.payload_diff, "hell")}</pre>
+      </div>
+      <div class="payload-col">
+        <div class="shot-id arm-heaven">HEAVEN · ${shot.heaven.passed}/${shot.heaven.applicable} checks</div>
+        <pre>${payloadHtml(shot.heaven.payload, shot.payload_diff, "heaven")}</pre>
+      </div>
+    </div>
+    <div class="muted" style="margin-top: 8px;">
+      <span class="key-added">green</span> = key added by the compiler ·
+      <span class="key-changed">amber</span> = value changed ·
+      storyboard ${esc(shot.storyboard_frame)} &rarr; requested ${esc(shot.requested_frame)} ·
+      planned ${usd(shot.planned_cost_usd, 3)} · spec hash <code>${esc(shot.spec_hash.slice(0, 12))}</code>
+    </div>
+    <table class="check-table">
+      <thead><tr><th>Check</th><th>Hell</th><th>Heaven</th></tr></thead>
+      <tbody>${rows}${artifactRows}</tbody>
+    </table>
+    <div class="muted" style="margin-top: 8px;">
+      Artifact sha256 <code>${esc(shot.artifact.sha256.slice(0, 16))}</code> · ${esc(shot.artifact.format)} ${esc(shot.artifact.frame || "")}${de}.
+      Artifact rows ran on offline fixtures, not FLUX output.
+    </div>
+  `;
+}
+
+function renderBudget() {
+  const panel = document.getElementById("budget-panel");
+  const pill = document.getElementById("budget-pill");
+  if (!EVAL) {
+    panel.innerHTML = `<div class="muted">No eval data.</div>`;
+    pill.textContent = "";
+    return;
+  }
+  const cap = EVAL.tracks[0].budget.cap_usd;
+  const spent = EVAL.live_ledger.spent_usd;
+  const planned = EVAL.tracks.reduce((sum, t) => sum + t.budget.planned_live_usd, 0);
+  const spentPct = Math.min(100, (spent / cap) * 100);
+  const plannedPct = Math.min(100 - spentPct, (planned / cap) * 100);
+  pill.textContent = usd(spent, 2) + " / " + usd(cap, 0) + " SPENT";
+  const perTrack = EVAL.tracks.map((t) => `
+    <div><span>${esc(t.project_title)} (${t.shots.length} shots)</span><span>${usd(t.budget.planned_live_usd, 3)}</span></div>
+  `).join("");
+  panel.innerHTML = `
+    <div class="budget-meter" role="img" aria-label="Spent ${usd(spent, 2)} and planned ${usd(planned, 2)} of ${usd(cap, 0)}">
+      <div class="spent" style="width: ${spentPct}%;"></div>
+      <div class="planned" style="width: ${Math.max(plannedPct, 0.6)}%;"></div>
+    </div>
+    <div class="muted">Green: live spend from the ledger. Blue: one full pass of both packages.</div>
+    <div class="budget-rows" style="margin-top: 12px;">
+      <div><strong>Hard cap per ledger</strong><strong>${usd(cap, 2)}</strong></div>
+      <div><span>Live spend so far</span><span>${usd(spent, 2)}</span></div>
+      ${perTrack}
+      <div><span>One pass, both tracks</span><span>${usd(planned, 3)}</span></div>
+      <div><span>Full passes the cap allows</span><span>${Math.floor(cap / planned)}</span></div>
+    </div>
+    <div class="lufs-meter" style="margin-top: 12px;">
+      <div class="detail-label">Gates before every submit</div>
+      <div class="muted">Pre-flight schema check &rarr; spec-hash cache (same spec never billed twice) &rarr; per-session cap &rarr; ledger cap &rarr; token bucket &rarr; one POST, never retried on timeout.</div>
+    </div>
+  `;
+}
+
 function formatTimecode(seconds, fps) {
   const totalFrames = Math.round(seconds * fps);
   const ff = String(totalFrames % fps).padStart(2, "0");
@@ -457,6 +634,9 @@ function renderAll() {
   const prod = PRODUCTIONS[activeTrackKey];
   document.getElementById("btn-babelsberg").classList.toggle("active", activeTrackKey === "babelsberg");
   document.getElementById("btn-stortebeker").classList.toggle("active", activeTrackKey === "stortebeker");
+  renderModeBadge();
+  renderSpecDiff();
+  renderBudget();
   renderMetrics(prod);
   renderTimeline(prod);
   renderAnchorMatrix(prod);
