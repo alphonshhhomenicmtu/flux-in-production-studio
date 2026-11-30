@@ -10,7 +10,10 @@ import json
 import math
 import os
 from pathlib import Path
+import random
+import re
 import struct
+import threading
 import time
 from typing import Any, Callable, Optional
 from urllib import error as urlerror
@@ -44,6 +47,32 @@ STILL_MODELS = frozenset(
 
 # FLUX.2 width and height must be multiples of 16 (1080 is not).
 FLUX2_DIMENSION_MULTIPLE = 16
+# FLUX.2 [pro] output limits used by the pre-flight validator. VERIFY on docs.bfl.ai.
+FLUX2_MIN_DIMENSION = FLUX2_DIMENSION_MULTIPLE
+FLUX2_MAX_MEGAPIXELS = 4.0
+
+# HTTP statuses worth retrying. Everything else in 4xx/5xx fails fast, because a
+# repeat would get the same answer (400/401/402/403/422) or hide a server bug (500).
+RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
+
+# Seeds are sent as unsigned 32-bit integers.
+MAX_SEED = 2**32 - 1
+SAFETY_TOLERANCE_RANGE = (0, 6)
+MAX_PROMPT_CHARS = 8000
+# Widest and tallest aspect ratios each aspect-ratio model accepts. VERIFY on docs.bfl.ai.
+ASPECT_LIMITS: dict[str, tuple[float, float]] = {
+    "flux-kontext-pro": (3 / 7, 7 / 3),
+    "flux-pro-1.1-ultra": (9 / 21, 21 / 9),
+    "flux-3-video": (9 / 21, 21 / 9),
+}
+
+# Midjourney / Stable Diffusion syntax that FLUX ignores or misreads. FLUX has no
+# negative prompt, so "--no fog" reads as a request for fog.
+_NEGATIVE_SYNTAX_RE = re.compile(
+    r"(?:\s|^)--(?:no|neg|ar|v|style|stylize|chaos|q|seed)\b.*?(?=\s--|$)"
+    r"|negative[ _]prompt\s*:[^.]*\.?",
+    re.IGNORECASE,
+)
 
 
 class BFLAPIError(RuntimeError):
@@ -69,6 +98,140 @@ class BFLTerminalStatusError(RuntimeError):
 
 class SampleDownloadError(RuntimeError):
     """The job is Ready but the signed sample URL could not be downloaded."""
+
+
+class BFLRequestValidationError(ValueError):
+    """A payload failed pre-flight validation. Nothing was sent and nothing was billed."""
+
+
+class SessionCapExceededError(RuntimeError):
+    """This client instance hit its per-session call or USD cap."""
+
+
+def strip_negative_syntax(prompt: str) -> str:
+    """Remove Midjourney/SD flags and "negative prompt:" clauses FLUX cannot use."""
+    cleaned = _NEGATIVE_SYNTAX_RE.sub(" ", prompt)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def has_negative_syntax(prompt: str) -> bool:
+    """True when the prompt still carries negative-prompt or MJ flag syntax."""
+    return bool(_NEGATIVE_SYNTAX_RE.search(prompt))
+
+
+def sha256_hex(data: bytes) -> str:
+    """Hex SHA-256 of raw bytes."""
+    return hashlib.sha256(data).hexdigest()
+
+
+_IMAGE_FIELDS = ("input_image", "image_prompt")
+
+
+def canonical_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Payload with base64 reference images replaced by their SHA-256.
+
+    Safe to log, store in receipts and diff in the UI: no multi-megabyte blobs.
+    """
+    out: dict[str, Any] = {}
+    for key in sorted(payload):
+        value = payload[key]
+        if key in _IMAGE_FIELDS and isinstance(value, str):
+            out[key] = "sha256:" + sha256_hex(value.encode("ascii"))
+        else:
+            out[key] = value
+    return out
+
+
+def compute_spec_hash(model: FluxModel | str, payload: dict[str, Any]) -> str:
+    """sha256(model + normalized payload + reference image hashes).
+
+    Two calls with the same spec hash would ask BFL for the same image, so the
+    client serves the first result instead of paying twice.
+    """
+    key = model.value if isinstance(model, FluxModel) else str(model)
+    body = json.dumps({"model": key, "payload": canonical_payload(payload)}, sort_keys=True)
+    return sha256_hex(body.encode("utf-8"))
+
+
+def validate_model_payload(model: FluxModel, payload: dict[str, Any]) -> list[str]:
+    """Pre-flight checks on a request body. Returns a list of problems (empty = OK)."""
+    problems: list[str] = []
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        problems.append("prompt must be a non-empty string")
+    elif len(prompt) > MAX_PROMPT_CHARS:
+        problems.append(f"prompt is {len(prompt)} chars, over the {MAX_PROMPT_CHARS} limit")
+    elif has_negative_syntax(prompt):
+        problems.append("prompt carries negative-prompt or --flag syntax that FLUX does not support")
+    seed = payload.get("seed")
+    if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= MAX_SEED:
+        problems.append(f"seed must be an integer in [0, {MAX_SEED}], got {seed!r}")
+    tolerance = payload.get("safety_tolerance")
+    low, high = SAFETY_TOLERANCE_RANGE
+    if not isinstance(tolerance, int) or isinstance(tolerance, bool) or not low <= tolerance <= high:
+        problems.append(f"safety_tolerance must be an integer in [{low}, {high}], got {tolerance!r}")
+    if payload.get("prompt_upsampling", False) is not False:
+        problems.append("prompt_upsampling must be false; upsampling rewrites the prompt and breaks determinism")
+    if model == FluxModel.FLUX_2_PRO:
+        width, height = payload.get("width"), payload.get("height")
+        for name, value in (("width", width), ("height", height)):
+            if not isinstance(value, int) or value < FLUX2_MIN_DIMENSION:
+                problems.append(f"{name} must be an integer >= {FLUX2_MIN_DIMENSION}, got {value!r}")
+            elif value % FLUX2_DIMENSION_MULTIPLE:
+                problems.append(f"{name}={value} is not a multiple of {FLUX2_DIMENSION_MULTIPLE}")
+        if isinstance(width, int) and isinstance(height, int) and width * height > FLUX2_MAX_MEGAPIXELS * 1_000_000:
+            problems.append(f"{width}x{height} is over the {FLUX2_MAX_MEGAPIXELS:g} MP limit")
+    else:
+        if "width" in payload or "height" in payload:
+            problems.append(f"{model.value} takes aspect_ratio, not width/height")
+        aspect = str(payload.get("aspect_ratio", ""))
+        match = re.fullmatch(r"(\d+):(\d+)", aspect)
+        if not match or int(match.group(2)) == 0:
+            problems.append(f"aspect_ratio must look like 'W:H', got {aspect!r}")
+        else:
+            ratio = int(match.group(1)) / int(match.group(2))
+            lo, hi = ASPECT_LIMITS.get(model.value, (0.0, float("inf")))
+            if not lo - 1e-9 <= ratio <= hi + 1e-9:
+                problems.append(f"aspect_ratio {aspect} is outside what {model.value} accepts")
+    if model in STILL_MODELS and payload.get("output_format") not in ("png", "jpeg"):
+        problems.append(f"output_format must be 'png' or 'jpeg', got {payload.get('output_format')!r}")
+    return problems
+
+
+class TokenBucket:
+    """Bounds outbound submits: `capacity` back-to-back, then `rate_per_sec`."""
+
+    def __init__(
+        self,
+        rate_per_sec: float,
+        capacity: int,
+        clock: Callable[[], float],
+        sleep: Callable[[float], None],
+    ) -> None:
+        if rate_per_sec <= 0 or capacity < 1:
+            raise ValueError("rate_per_sec must be > 0 and capacity >= 1")
+        self.rate = float(rate_per_sec)
+        self.capacity = float(capacity)
+        self._tokens = float(capacity)
+        self._clock = clock
+        self._sleep = sleep
+        self._last = clock()
+        self._lock = threading.Lock()
+
+    def acquire(self) -> float:
+        """Take one token, sleeping until one is available. Returns seconds waited."""
+        with self._lock:
+            now = self._clock()
+            self._tokens = min(self.capacity, self._tokens + (now - self._last) * self.rate)
+            self._last = now
+            waited = 0.0
+            if self._tokens < 1.0:
+                waited = (1.0 - self._tokens) / self.rate
+                self._sleep(waited)
+                self._tokens = 1.0
+                self._last = self._clock()
+            self._tokens -= 1.0
+            return waited
 
 
 def sniff_media_extension(data: bytes) -> Optional[str]:
@@ -259,6 +422,17 @@ class BFLConfig:
     max_retries: int = 3
     mock_mode: bool = False
     charge_mock_budget: bool = False
+    # Poll delay is multiplied by a random factor in [1 - r, 1 + r] so parallel
+    # runs do not poll in lockstep. 0 disables jitter.
+    poll_jitter_ratio: float = 0.2
+    # Token bucket on submit POSTs (BFL allows a limited number of active tasks).
+    max_submits_per_minute: float = 24.0
+    submit_burst: int = 4
+    # Per-session caps for this client instance, on top of the ledger's global cap.
+    session_max_usd: Optional[float] = None
+    session_max_calls: Optional[int] = None
+    # Serve a cached Ready result when the same spec hash was already rendered.
+    idempotent: bool = True
 
 
 @dataclass(frozen=True)
@@ -319,12 +493,57 @@ def write_solid_png(
     return path
 
 
+RECEIPT_SCHEMA_VERSION = 1
+
+
+def write_render_receipt(
+    result: "GenerationResult",
+    payload: dict[str, Any],
+    *,
+    latency_ms: Optional[int] = None,
+) -> Path:
+    """Write ``<artifact>.receipt.json``: what was asked, what came back, what it cost.
+
+    The receipt holds the compiled prompt and the payload with reference images
+    replaced by their SHA-256, never the API key or the expiring signed sample URL.
+    """
+    canonical = canonical_payload(payload)
+    data = result.artifact_path.read_bytes()
+    receipt = {
+        "receipt_version": RECEIPT_SCHEMA_VERSION,
+        "shot_id": result.shot_id,
+        "model": result.model,
+        "mode": "offline_fixture" if result.mocked else "live_bfl",
+        "request_id": result.request_id,
+        "seed": result.seed,
+        "spec_hash": compute_spec_hash(result.model, payload),
+        "compiled_prompt": payload.get("prompt", ""),
+        "prompt_upsampling": payload.get("prompt_upsampling"),
+        "payload": canonical,
+        "reference_sha256": {k: canonical[k] for k in _IMAGE_FIELDS if k in canonical},
+        "reference_chained_from": result.reference_chained_from,
+        "artifact": {
+            "file": result.artifact_path.name,
+            "format": (sniff_media_extension(data) or "").lstrip("."),
+            "bytes": len(data),
+            "sha256": sha256_hex(data),
+        },
+        "estimated_cost_usd": result.estimated_cost_usd,
+        "provider_cost": result.metadata.get("provider_cost"),
+        "latency_ms": latency_ms,
+    }
+    path = result.artifact_path.with_name(result.artifact_path.name + ".receipt.json")
+    path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
 def build_model_payload(
     shot: ShotSpec,
     *,
     prompt: str,
     reference_b64: Optional[str] = None,
     output_format: str = "png",
+    safety_tolerance: int = 2,
 ) -> dict[str, Any]:
     """Build the request body for one model. Each endpoint has its own schema.
 
@@ -333,13 +552,20 @@ def build_model_payload(
     - flux-pro-1.1-ultra: aspect_ratio + raw, reference as image_prompt.
     - flux-3-video: aspect_ratio + duration, anchor as input_image (VERIFY name and schema).
 
-    Still models ask for PNG explicitly, because BFL's default output is JPEG.
+    Still models ask for PNG explicitly, because BFL's default output is JPEG,
+    and lock prompt_upsampling off so the compiled prompt is the prompt BFL runs.
     """
-    base: dict[str, Any] = {"prompt": prompt, "seed": shot.seed, "safety_tolerance": 2}
+    base: dict[str, Any] = {"prompt": prompt, "seed": shot.seed, "safety_tolerance": safety_tolerance}
     aspect = aspect_ratio_string(shot.width, shot.height)
     if shot.model == FluxModel.FLUX_2_PRO:
         width, height = requested_dimensions(shot)
-        payload = {**base, "width": width, "height": height, "output_format": output_format}
+        payload = {
+            **base,
+            "width": width,
+            "height": height,
+            "output_format": output_format,
+            "prompt_upsampling": False,
+        }
         if reference_b64:
             payload["input_image"] = reference_b64
         return payload
@@ -354,7 +580,13 @@ def build_model_payload(
             payload["input_image"] = reference_b64
         return payload
     if shot.model == FluxModel.FLUX_PRO_1_1_ULTRA:
-        payload = {**base, "aspect_ratio": aspect, "raw": False, "output_format": output_format}
+        payload = {
+            **base,
+            "aspect_ratio": aspect,
+            "raw": False,
+            "output_format": output_format,
+            "prompt_upsampling": False,
+        }
         if reference_b64:
             payload["image_prompt"] = reference_b64
             payload["image_prompt_strength"] = 0.35
@@ -375,10 +607,24 @@ class BFLClient:
         config: BFLConfig | None = None,
         ledger: CreditCapLedger | None = None,
         sleep_fn: Callable[[float], None] | None = None,
+        clock_fn: Callable[[], float] | None = None,
+        rng: random.Random | None = None,
     ) -> None:
         self.config = config or BFLConfig()
         self.ledger = ledger
         self._sleep = sleep_fn or time.sleep
+        self._clock = clock_fn or time.monotonic
+        self._rng = rng or random.Random()
+        self._submit_bucket = TokenBucket(
+            rate_per_sec=max(1e-6, self.config.max_submits_per_minute / 60.0),
+            capacity=max(1, self.config.submit_burst),
+            clock=self._clock,
+            sleep=self._sleep,
+        )
+        self.session_calls = 0
+        self.session_spent_usd = 0.0
+        self._spec_locks: dict[str, threading.Lock] = {}
+        self._spec_locks_guard = threading.Lock()
 
     def _resolve_api_key(self) -> str:
         api_key = os.environ.get(self.config.api_key_env, "").strip()
@@ -452,7 +698,7 @@ class BFLClient:
                     anchor_notes.append(f"{char.name}: {char.description} [{palette}]")
 
         prompt_parts = [
-            shot.prompt,
+            strip_negative_syntax(shot.prompt),
             f"Camera: {shot.camera_rig}",
             f"Lighting: {shot.lighting_key}",
         ]
@@ -482,8 +728,11 @@ class BFLClient:
     ) -> GenerationResult:
         """Generate a keyframe (or mock frame) for the given ShotSpec.
 
+        Gates run in this order, and a failed gate sends nothing: payload
+        validation, spec-hash cache, per-session cap, ledger budget cap.
         The live path saves the sample under its real extension (.png, .jpg,
         .webp or .mp4), so the returned artifact_path may not end in .png.
+        Every new result gets a ``<shot>.receipt.json`` next to the artifact.
         """
         out_dir.mkdir(parents=True, exist_ok=True)
         artifact_path = out_dir / f"{shot.shot_id}.png"
@@ -491,13 +740,101 @@ class BFLClient:
         payload, ref_label = self.build_payload(
             shot, characters=characters, previous_frames=previous_frames
         )
+        problems = validate_model_payload(shot.model, payload)
+        if problems:
+            raise BFLRequestValidationError(
+                f"Shot '{shot.shot_id}' ({shot.model.value}) failed pre-flight validation: "
+                + "; ".join(problems)
+            )
+        spec_hash = compute_spec_hash(shot.model, payload)
+
+        with self._lock_for(spec_hash):
+            if self.config.idempotent:
+                cached = self._cached_result(shot, spec_hash, out_dir)
+                if cached is not None:
+                    return cached
+            return self._generate_uncached(
+                shot, artifact_path, payload, ref_label, spec_hash, characters
+            )
+
+    def _lock_for(self, spec_hash: str) -> threading.Lock:
+        with self._spec_locks_guard:
+            return self._spec_locks.setdefault(spec_hash, threading.Lock())
+
+    def _cached_result(self, shot: ShotSpec, spec_hash: str, out_dir: Path) -> GenerationResult | None:
+        """Return the earlier Ready render of this exact spec if its file is intact."""
+        if self.ledger is None:
+            return None
+        for entry in reversed(self.ledger.entries):
+            if entry.get("spec_hash") != spec_hash:
+                continue
+            if bool(entry.get("mocked")) != self.config.mock_mode:
+                continue
+            if entry.get("status") != "Ready" or not entry.get("artifact_path"):
+                return None
+            source = Path(str(entry["artifact_path"]))
+            if not source.is_file() or sha256_hex(source.read_bytes()) != entry.get("artifact_sha256"):
+                return None
+            target = out_dir / source.name
+            if target.resolve() != source.resolve():
+                target.write_bytes(source.read_bytes())
+            return GenerationResult(
+                shot_id=shot.shot_id,
+                model=shot.model.value,
+                request_id=str(entry.get("request_id", "")),
+                status="Ready",
+                artifact_path=target,
+                width=shot.width,
+                height=shot.height,
+                seed=shot.seed,
+                mocked=bool(entry.get("mocked")),
+                estimated_cost_usd=0.0,
+                reference_chained_from=entry.get("reference_chained_from"),
+                metadata={
+                    "cache_hit": True,
+                    "spec_hash": spec_hash,
+                    "artifact_sha256": entry.get("artifact_sha256"),
+                    "reference_chained_from": entry.get("reference_chained_from"),
+                },
+            )
+        return None
+
+    def _check_session_cap(self, shot: ShotSpec, estimated_cost: float) -> None:
+        cfg = self.config
+        if cfg.session_max_calls is not None and self.session_calls + 1 > cfg.session_max_calls:
+            raise SessionCapExceededError(
+                f"Session call cap reached before shot '{shot.shot_id}': "
+                f"{self.session_calls} of {cfg.session_max_calls} calls used"
+            )
+        if (
+            cfg.session_max_usd is not None
+            and self.session_spent_usd + estimated_cost > cfg.session_max_usd + 1e-9
+        ):
+            raise SessionCapExceededError(
+                f"Session USD cap reached before shot '{shot.shot_id}': "
+                f"${self.session_spent_usd:.4f} + ${estimated_cost:.4f} > ${cfg.session_max_usd:.4f}"
+            )
+
+    def _generate_uncached(
+        self,
+        shot: ShotSpec,
+        artifact_path: Path,
+        payload: dict[str, Any],
+        ref_label: str | None,
+        spec_hash: str,
+        characters: dict[str, CharacterRef] | None,
+    ) -> GenerationResult:
         estimated_cost = (
             planned_shot_cost_usd(shot, has_reference=ref_label is not None)
             if (not self.config.mock_mode or self.config.charge_mock_budget)
             else 0.0
         )
+        self._check_session_cap(shot, estimated_cost)
         if self.ledger is not None:
             self.ledger.assert_within_budget(shot.shot_id, shot.model.value, estimated_cost)
+        self.session_calls += 1
+        self.session_spent_usd = round(self.session_spent_usd + estimated_cost, 6)
+        started = self._clock()
 
         if self.config.mock_mode:
             rgb = self._mock_rgb_for_shot(shot, characters=characters)
@@ -507,21 +844,10 @@ class BFLClient:
                     "utf-8"
                 )
             ).hexdigest()[:16]
-            request_id = f"mock-{req_id}"
-            if self.ledger is not None:
-                self.ledger.record(
-                    shot_id=shot.shot_id,
-                    model=shot.model.value,
-                    request_id=request_id,
-                    seed=shot.seed,
-                    estimated_cost_usd=estimated_cost,
-                    mocked=True,
-                    status="Ready",
-                )
-            return GenerationResult(
+            result = GenerationResult(
                 shot_id=shot.shot_id,
                 model=shot.model.value,
-                request_id=request_id,
+                request_id=f"mock-{req_id}",
                 status="Ready",
                 artifact_path=artifact_path,
                 width=shot.width,
@@ -537,14 +863,22 @@ class BFLClient:
                     "reference_chained_from": ref_label,
                 },
             )
-
-        result = self._generate_live(
-            shot=shot,
-            artifact_path=artifact_path,
-            payload=payload,
-            estimated_cost_usd=estimated_cost,
-            reference_chained_from=ref_label,
+        else:
+            result = self._generate_live(
+                shot=shot,
+                artifact_path=artifact_path,
+                payload=payload,
+                estimated_cost_usd=estimated_cost,
+                reference_chained_from=ref_label,
+                spec_hash=spec_hash,
+            )
+        latency_ms = int(round((self._clock() - started) * 1000))
+        artifact_sha = sha256_hex(result.artifact_path.read_bytes())
+        result.metadata.update(
+            {"spec_hash": spec_hash, "artifact_sha256": artifact_sha, "latency_ms": latency_ms}
         )
+        receipt_path = write_render_receipt(result, payload, latency_ms=latency_ms)
+        result.metadata["receipt_path"] = str(receipt_path)
         if self.ledger is not None:
             self.ledger.record(
                 shot_id=shot.shot_id,
@@ -552,9 +886,14 @@ class BFLClient:
                 request_id=result.request_id,
                 seed=shot.seed,
                 estimated_cost_usd=estimated_cost,
-                mocked=False,
+                mocked=result.mocked,
                 status=result.status,
                 provider_cost=result.metadata.get("provider_cost"),
+                spec_hash=spec_hash,
+                artifact_path=str(result.artifact_path),
+                artifact_sha256=artifact_sha,
+                latency_ms=latency_ms,
+                reference_chained_from=ref_label,
             )
         return result
 
@@ -586,20 +925,22 @@ class BFLClient:
     def _request_json_with_retry(self, req: urlrequest.Request, timeout: float = 30.0) -> dict[str, Any]:
         """GET with retries. Safe to repeat because it never creates a job.
 
-        4xx other than 429 is final and raised with the response body. 429 honours
-        Retry-After. 5xx, network errors and bad JSON are retried with backoff.
+        Only 429/502/503/504, network errors and bad JSON are retried, with
+        exponential backoff and full jitter (sleep a random time in [0, delay]).
+        429 honours Retry-After. Any other 4xx/5xx is final and raised with the
+        response body, key redacted.
         """
         last_err: Exception | None = None
         delay = max(0.05, self.config.poll_interval_sec)
         attempts = max(1, self.config.max_retries)
         for attempt in range(attempts):
-            wait = delay
+            wait = self._full_jitter(delay)
             try:
                 with urlrequest.urlopen(req, timeout=timeout) as resp:
                     return json.loads(resp.read().decode("utf-8"))
             except urlerror.HTTPError as exc:
                 body = self._http_error_body(exc)
-                if 400 <= exc.code < 500 and exc.code != 429:
+                if exc.code not in RETRYABLE_HTTP_STATUSES:
                     raise BFLAPIError(
                         f"BFL API returned HTTP {exc.code} for {req.full_url}: {body}",
                         status_code=exc.code,
@@ -616,6 +957,16 @@ class BFLClient:
             delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
         raise RuntimeError(f"BFL API request failed after retries: {last_err}") from last_err
 
+    def _full_jitter(self, delay: float) -> float:
+        """AWS-style full jitter: a uniform random wait in [0, delay]."""
+        return self._rng.uniform(0.0, max(0.0, delay))
+
+    def _jittered_poll_delay(self, delay: float) -> float:
+        ratio = max(0.0, min(0.9, self.config.poll_jitter_ratio))
+        if ratio == 0.0:
+            return delay
+        return delay * self._rng.uniform(1.0 - ratio, 1.0 + ratio)
+
     def _submit_once(self, req: urlrequest.Request, shot_id: str) -> dict[str, Any]:
         """POST a generation job exactly once.
 
@@ -625,6 +976,7 @@ class BFLClient:
         attempts = max(1, self.config.max_retries)
         delay = max(0.05, self.config.poll_interval_sec)
         for attempt in range(attempts):
+            self._submit_bucket.acquire()
             try:
                 with urlrequest.urlopen(req, timeout=30.0) as resp:
                     raw = resp.read()
@@ -675,7 +1027,7 @@ class BFLClient:
             except (urlerror.URLError, TimeoutError, OSError) as exc:
                 last_err = exc
             if attempt + 1 < attempts:
-                self._sleep(delay)
+                self._sleep(self._full_jitter(delay))
                 delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
         raise SampleDownloadError(
             f"sample download failed for shot '{shot_id}' after {attempts} tries: {last_err}. "
@@ -691,6 +1043,7 @@ class BFLClient:
         payload: dict[str, Any],
         estimated_cost_usd: float,
         reference_chained_from: str | None,
+        spec_hash: str | None = None,
     ) -> GenerationResult:
         api_key = self._resolve_api_key()
         endpoint = f"{self.config.base_url.rstrip('/')}/v1/{shot.model.value}"
@@ -717,6 +1070,7 @@ class BFLClient:
                     estimated_cost_usd=estimated_cost_usd,
                     mocked=False,
                     status="SubmitUncertain",
+                    spec_hash=spec_hash,
                 )
             raise
 
@@ -738,6 +1092,7 @@ class BFLClient:
                 status="Pending",
                 polling_url=str(polling_url),
                 provider_cost=provider_cost,
+                spec_hash=spec_hash,
             )
         result = self.poll_accepted_job(
             shot=shot,
@@ -766,10 +1121,10 @@ class BFLClient:
         """Poll an already accepted job and download its sample. Does not POST."""
         api_key = self._resolve_api_key()
         artifact_path.parent.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + self.config.timeout_sec
+        deadline = self._clock() + self.config.timeout_sec
         poll_delay = max(0.01, self.config.poll_interval_sec)
         polls = 0
-        while time.monotonic() < deadline:
+        while self._clock() < deadline:
             polls += 1
             poll_req = urlrequest.Request(polling_url, headers={"x-key": api_key})
             result = self._request_json_with_retry(poll_req, timeout=30.0)
@@ -836,12 +1191,17 @@ class BFLClient:
                     f"BFL generation failed for {shot.shot_id}: status={status!r} {detail}",
                     status=status,
                 )
-            self._sleep(poll_delay)
+            remaining = deadline - self._clock()
+            if remaining <= 0:
+                break
+            self._sleep(min(remaining, self._jittered_poll_delay(poll_delay)))
             poll_delay = min(
                 self.config.max_poll_interval_sec,
                 poll_delay * self.config.backoff_factor,
             )
 
         raise TimeoutError(
-            f"Timed out waiting for BFL generation of shot '{shot.shot_id}'"
+            f"Timed out waiting for BFL generation of shot '{shot.shot_id}' after "
+            f"{self.config.timeout_sec:g}s ({polls} polls, request {request_id}). The ledger row "
+            "stays Pending, so the next run polls the same job instead of paying again."
         )

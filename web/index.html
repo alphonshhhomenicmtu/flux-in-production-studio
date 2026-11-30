@@ -17,6 +17,10 @@
         <div>
           <div class="eyebrow">ENCODE CLUB &times; BLACK FOREST LABS &bull; FLUX: IN PRODUCTION</div>
           <h1>Storyboard &amp; Shot-Continuity Studio</h1>
+          <div class="mode-row">
+            <span class="mode-badge" id="mode-badge">Loading mode&hellip;</span>
+            <span class="muted" id="mode-note"></span>
+          </div>
           <p class="subtitle">
             Deterministic 24fps Cinema Pipeline &bull; Character &amp; Palette Drift Guard &bull; EBU R128 -14 LUFS Mastering
           </p>
@@ -34,6 +38,25 @@
       <section class="metrics-bar" id="metrics-bar"></section>
 
       <main class="grid">
+        <section class="card col-8">
+          <div class="card-head">
+            <h2>Hell vs Heaven: the request BFL receives</h2>
+            <div class="diff-selectors">
+              <select id="spec-shot" aria-label="Shot"></select>
+            </div>
+          </div>
+          <div id="spec-scoreboard" class="spec-scoreboard"></div>
+          <div id="spec-diff"></div>
+        </section>
+
+        <section class="card col-4">
+          <div class="card-head">
+            <h2>Credit budget</h2>
+            <span class="pill pill-blue" id="budget-pill"></span>
+          </div>
+          <div id="budget-panel"></div>
+        </section>
+
         <section class="card col-12">
           <div class="card-head">
             <h2>Shot-by-Shot 24fps Timeline</h2>
@@ -84,6 +107,7 @@
       </main>
     </div>
 
+    <script src="./eval-data.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

@@ -84,6 +84,7 @@ def test_bfl_async_polling_pending_to_ready_with_exponential_backoff(
             backoff_factor=2.0,
             max_poll_interval_sec=10.0,
             timeout_sec=30.0,
+            poll_jitter_ratio=0.0,
         ),
         sleep_fn=sleep_calls.append,
     )
