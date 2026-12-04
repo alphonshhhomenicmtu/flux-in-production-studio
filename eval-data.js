@@ -9,15 +9,15 @@ window.FLUXSPEC_EVAL = {
   },
   "check_descriptions": {
     "camera_directive": "Camera rig text is in the prompt",
-    "continuity_reference": "Shots after a character's first appearance carry a reference image",
-    "frame_spec": "FLUX.2: width/height are multiples of 16 at the storyboard aspect; Kontext/Ultra: aspect_ratio matches",
+    "continuity_reference": "Shots after a character's first appearance carry a reference (input_image, image_prompt, keyframes, or images)",
+    "frame_spec": "FLUX.2: width/height multiples of 16 (>=64) at aspect; Kontext/Ultra/Video: aspect_ratio (+ mode/duration for video) matches",
     "lighting_directive": "Lighting key text is in the prompt",
     "no_negative_syntax": "No negative-prompt or --flag syntax (FLUX has no negative prompt)",
     "palette_tokens": "Every anchor #RRGGBB of the referenced characters is in the prompt",
     "quoted_typography": "Every quoted string in the brief reaches the prompt verbatim",
-    "schema_valid": "Payload passes the per-model pre-flight validator",
-    "seed_locked": "Seed sent equals the storyboard seed",
-    "upsampling_off": "prompt_upsampling is explicitly false"
+    "schema_valid": "Payload passes the per-model pre-flight validator (verified against api.bfl.ai/openapi.json)",
+    "seed_locked": "Seed sent equals the storyboard seed (n/a for endpoints without a seed field such as flux-3-video)",
+    "upsampling_off": "FLUX.2 [pro] sets disable_pup=true; Kontext/Ultra set prompt_upsampling=false"
   },
   "eval_schema_version": 1,
   "live_ledger": {
@@ -31,8 +31,8 @@ window.FLUXSPEC_EVAL = {
       "arms": {
         "heaven": {
           "check_pass_rate": 1.0,
-          "checks_applicable": 25,
-          "checks_passed": 25,
+          "checks_applicable": 24,
+          "checks_passed": 24,
           "pass_at_1": 1.0,
           "shots": 3,
           "shots_all_pass": 3
@@ -46,8 +46,8 @@ window.FLUXSPEC_EVAL = {
           "shots_all_pass": 3
         },
         "hell": {
-          "check_pass_rate": 0.12,
-          "checks_applicable": 25,
+          "check_pass_rate": 0.125,
+          "checks_applicable": 24,
           "checks_passed": 3,
           "pass_at_1": 0.0,
           "shots": 3,
@@ -56,8 +56,8 @@ window.FLUXSPEC_EVAL = {
       },
       "budget": {
         "cap_usd": 250.0,
-        "planned_live_usd": 0.645,
-        "planned_share_of_cap": 0.0026,
+        "planned_live_usd": 0.895,
+        "planned_share_of_cap": 0.0036,
         "within_cap": true
       },
       "project_title": "Threshold: Heaven or Hell",
@@ -81,6 +81,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "0a862e1e0c7f10fff64b89153866bd45420ab728830678c6963f1f3208d57f51"
           },
           "heaven": {
@@ -184,6 +185,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "c99eae835c39f04db5089aca851c6936e3a184f8a7792d8ddb7b3569459ba9ad"
           },
           "heaven": {
@@ -204,11 +206,11 @@ window.FLUXSPEC_EVAL = {
             "failed": [],
             "passed": 9,
             "payload": {
+              "disable_pup": true,
               "height": 1088,
               "input_image": "sha256:f07c647219d9d4be6c8cf7d27552f2b83e6bb1d6574e2de2918d5f7a7c5ff2cf",
               "output_format": "png",
               "prompt": "Seamless Gaussian splat cathedral vault dissolving into sunlit cirrus clouds, runner mid-stride in silhouette, volumetric god-rays. Camera: 35mm anamorphic continuous push-in. Lighting: warm volumetric zenith backlight. Continuity anchors: runner_lead: Weathered runner in charcoal tactical coat, copper-toned rim light, grounded boots [#2B2D38, #C87D55].",
-              "prompt_upsampling": false,
               "safety_tolerance": 2,
               "seed": 102,
               "width": 1920
@@ -250,6 +252,7 @@ window.FLUXSPEC_EVAL = {
           "model": "flux-2-pro",
           "payload_diff": {
             "added": [
+              "disable_pup",
               "input_image",
               "output_format",
               "safety_tolerance",
@@ -257,16 +260,17 @@ window.FLUXSPEC_EVAL = {
             ],
             "changed": [
               "height",
-              "prompt",
-              "prompt_upsampling"
+              "prompt"
             ],
-            "removed": []
+            "removed": [
+              "prompt_upsampling"
+            ]
           },
           "planned_cost_usd": 0.105,
           "requested_frame": "1920x1088",
           "seed": 102,
           "shot_id": "BB_002",
-          "spec_hash": "7c0bc5967749b756e7f49e31eaca8a91dd55b430df71cbb6989b60a49c839eca",
+          "spec_hash": "9fcf8b74a34aa91f1f6bf41d897c8172b3f2e9a21db5697b4ad8d30d5c1d3c07",
           "storyboard_frame": "1920x1080"
         },
         {
@@ -288,11 +292,12 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "be8cd80b3a12f6ddca479df15b36eaaa071c4111d600965a524a0c576b338880"
           },
           "heaven": {
             "all_pass": true,
-            "applicable": 8,
+            "applicable": 7,
             "checks": {
               "camera_directive": "pass",
               "continuity_reference": "pass",
@@ -302,23 +307,25 @@ window.FLUXSPEC_EVAL = {
               "palette_tokens": "pass",
               "quoted_typography": "n/a",
               "schema_valid": "pass",
-              "seed_locked": "pass",
+              "seed_locked": "n/a",
               "upsampling_off": "n/a"
             },
             "failed": [],
-            "passed": 8,
+            "passed": 7,
             "payload": {
               "aspect_ratio": "16:9",
-              "duration": 5.0,
-              "input_image": "sha256:f07c647219d9d4be6c8cf7d27552f2b83e6bb1d6574e2de2918d5f7a7c5ff2cf",
+              "duration": 5,
+              "generate_audio": true,
+              "keyframes": "sha256:f07c647219d9d4be6c8cf7d27552f2b83e6bb1d6574e2de2918d5f7a7c5ff2cf",
+              "mode": "i2v",
               "prompt": "Basalt floor cracking into molten ember rivers, heat distortion, runner shielding face while inferno guardian rises from ash. Camera: 28mm low-angle dolly track. Lighting: high-contrast molten orange underlight. Continuity anchors: inferno_guardian: Ember-scarred silhouette emerging from volcanic ash and molten gold fissures [#8C2F1B, #D97B29]; runner_lead: Weathered runner in charcoal tactical coat, copper-toned rim light, grounded boots [#2B2D38, #C87D55].",
-              "safety_tolerance": 2,
-              "seed": 103
+              "resolution": "hd",
+              "safety_tolerance": 2
             }
           },
           "hell": {
             "all_pass": false,
-            "applicable": 8,
+            "applicable": 7,
             "checks": {
               "camera_directive": "fail",
               "continuity_reference": "fail",
@@ -328,7 +335,7 @@ window.FLUXSPEC_EVAL = {
               "palette_tokens": "fail",
               "quoted_typography": "n/a",
               "schema_valid": "fail",
-              "seed_locked": "fail",
+              "seed_locked": "n/a",
               "upsampling_off": "n/a"
             },
             "failed": [
@@ -337,8 +344,7 @@ window.FLUXSPEC_EVAL = {
               "frame_spec",
               "lighting_directive",
               "palette_tokens",
-              "schema_valid",
-              "seed_locked"
+              "schema_valid"
             ],
             "passed": 1,
             "payload": {
@@ -353,9 +359,11 @@ window.FLUXSPEC_EVAL = {
             "added": [
               "aspect_ratio",
               "duration",
-              "input_image",
-              "safety_tolerance",
-              "seed"
+              "generate_audio",
+              "keyframes",
+              "mode",
+              "resolution",
+              "safety_tolerance"
             ],
             "changed": [
               "prompt"
@@ -366,11 +374,11 @@ window.FLUXSPEC_EVAL = {
               "width"
             ]
           },
-          "planned_cost_usd": 0.5,
+          "planned_cost_usd": 0.75,
           "requested_frame": "16:9",
           "seed": 103,
           "shot_id": "BB_003",
-          "spec_hash": "e61b99d524b9ec0cc0d8a74679dae274d536f423fad1672f6b46d9d7edc017db",
+          "spec_hash": "07b3e2de867e120b4315f6641251f27e0d15ab8d69a28aa930dce082082560fe",
           "storyboard_frame": "1920x1080"
         }
       ],
@@ -380,8 +388,8 @@ window.FLUXSPEC_EVAL = {
       "arms": {
         "heaven": {
           "check_pass_rate": 1.0,
-          "checks_applicable": 52,
-          "checks_passed": 52,
+          "checks_applicable": 51,
+          "checks_passed": 51,
           "pass_at_1": 1.0,
           "shots": 6,
           "shots_all_pass": 6
@@ -395,8 +403,8 @@ window.FLUXSPEC_EVAL = {
           "shots_all_pass": 6
         },
         "hell": {
-          "check_pass_rate": 0.1154,
-          "checks_applicable": 52,
+          "check_pass_rate": 0.1176,
+          "checks_applicable": 51,
           "checks_passed": 6,
           "pass_at_1": 0.0,
           "shots": 6,
@@ -405,8 +413,8 @@ window.FLUXSPEC_EVAL = {
       },
       "budget": {
         "cap_usd": 250.0,
-        "planned_live_usd": 0.85,
-        "planned_share_of_cap": 0.0034,
+        "planned_live_usd": 1.55,
+        "planned_share_of_cap": 0.0062,
         "within_cap": true
       },
       "project_title": "Störtebeker: Equal Sharers",
@@ -430,6 +438,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "2854b3e9b54d33012dee115b0c716deed5bc11ea66200231198f1bbcb825bc28"
           },
           "heaven": {
@@ -450,10 +459,10 @@ window.FLUXSPEC_EVAL = {
             "failed": [],
             "passed": 8,
             "payload": {
+              "disable_pup": true,
               "height": 1088,
               "output_format": "png",
               "prompt": "Full-length character anchor of Klaus Stortebeker, 1400 North Sea privateer, salt-stained wool coat, weathered jaw, iron belt, three-quarter view on a grey cyc, costume and face locked for a series trailer. Camera: 40mm anamorphic, locked horizon. Lighting: storm-blue moonlight and warm oil lantern. Continuity anchors: klaus_stortebeker: 1400 North Sea privateer captain in a salt-stained wool coat, weathered jaw, iron belt [#1E2B38, #8C6D46].",
-              "prompt_upsampling": false,
               "safety_tolerance": 2,
               "seed": 301,
               "width": 1920
@@ -494,22 +503,24 @@ window.FLUXSPEC_EVAL = {
           "model": "flux-2-pro",
           "payload_diff": {
             "added": [
+              "disable_pup",
               "output_format",
               "safety_tolerance",
               "seed"
             ],
             "changed": [
               "height",
-              "prompt",
-              "prompt_upsampling"
+              "prompt"
             ],
-            "removed": []
+            "removed": [
+              "prompt_upsampling"
+            ]
           },
           "planned_cost_usd": 0.06,
           "requested_frame": "1920x1088",
           "seed": 301,
           "shot_id": "RTL_ANCHOR",
-          "spec_hash": "1a078934f47f967ce1552bda8b7b12575383556d54716898edf4ac91f89ffd5c",
+          "spec_hash": "d7ff87d78f850043f4a8cfadb6131ae7a1ce2f5e704d12690f64fca033b29329",
           "storyboard_frame": "1920x1080"
         },
         {
@@ -531,6 +542,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "12e621d97dbc705e24ca232e7ade377895fa3dd84753526f24b65d88c711a709"
           },
           "heaven": {
@@ -637,6 +649,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "9dbe68b1df90e9e04d7521e9f1cb1e29df94840bb2e02ee0ade3aef71747577a"
           },
           "heaven": {
@@ -657,11 +670,11 @@ window.FLUXSPEC_EVAL = {
             "failed": [],
             "passed": 9,
             "payload": {
+              "disable_pup": true,
               "height": 1088,
               "input_image": "sha256:2b377814d89cc603f297c7bbb7fd308de7cbab26df11a9fe35cf6eab0577e37c",
               "output_format": "png",
               "prompt": "Klaus Stortebeker divides captured silver coins equally among the Likedeeler on a rain-slicked timber deck, same face and iron belt as the anchor. Camera: 40mm anamorphic, locked horizon. Lighting: storm-blue moonlight and warm oil lantern. Continuity anchors: klaus_stortebeker: 1400 North Sea privateer captain in a salt-stained wool coat, weathered jaw, iron belt [#1E2B38, #8C6D46].",
-              "prompt_upsampling": false,
               "safety_tolerance": 2,
               "seed": 312,
               "width": 1920
@@ -703,6 +716,7 @@ window.FLUXSPEC_EVAL = {
           "model": "flux-2-pro",
           "payload_diff": {
             "added": [
+              "disable_pup",
               "input_image",
               "output_format",
               "safety_tolerance",
@@ -710,16 +724,17 @@ window.FLUXSPEC_EVAL = {
             ],
             "changed": [
               "height",
-              "prompt",
-              "prompt_upsampling"
+              "prompt"
             ],
-            "removed": []
+            "removed": [
+              "prompt_upsampling"
+            ]
           },
           "planned_cost_usd": 0.105,
           "requested_frame": "1920x1088",
           "seed": 312,
           "shot_id": "RTL_F02",
-          "spec_hash": "85e57d4d6914e64841961dd9d3e4fa1c18c43ab2178d4ba0329a4654ac648eae",
+          "spec_hash": "95ff5a76f14ea47621f07deceb2fef182045db53c6b4dbacb9f9d9cacf98707a",
           "storyboard_frame": "1920x1080"
         },
         {
@@ -741,6 +756,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "4a585977cea8410364ceeb1c407e799d9762f5176846d971dbe6d365a6ac7708"
           },
           "heaven": {
@@ -847,6 +863,7 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "2216420b058a2128c7f181fc13eaf09d2a5d3d50e3688b051a58710867f9bccc"
           },
           "heaven": {
@@ -867,11 +884,11 @@ window.FLUXSPEC_EVAL = {
             "failed": [],
             "passed": 9,
             "payload": {
+              "disable_pup": true,
               "height": 1088,
               "input_image": "sha256:2b377814d89cc603f297c7bbb7fd308de7cbab26df11a9fe35cf6eab0577e37c",
               "output_format": "png",
               "prompt": "Klaus Stortebeker stands in the Hamburg verdict yard at first light, hands open, same face and salt-stained coat as the anchor. Camera: 40mm anamorphic, locked horizon. Lighting: storm-blue moonlight and warm oil lantern. Continuity anchors: klaus_stortebeker: 1400 North Sea privateer captain in a salt-stained wool coat, weathered jaw, iron belt [#1E2B38, #8C6D46].",
-              "prompt_upsampling": false,
               "safety_tolerance": 2,
               "seed": 314,
               "width": 1920
@@ -913,6 +930,7 @@ window.FLUXSPEC_EVAL = {
           "model": "flux-2-pro",
           "payload_diff": {
             "added": [
+              "disable_pup",
               "input_image",
               "output_format",
               "safety_tolerance",
@@ -920,16 +938,17 @@ window.FLUXSPEC_EVAL = {
             ],
             "changed": [
               "height",
-              "prompt",
-              "prompt_upsampling"
+              "prompt"
             ],
-            "removed": []
+            "removed": [
+              "prompt_upsampling"
+            ]
           },
           "planned_cost_usd": 0.105,
           "requested_frame": "1920x1088",
           "seed": 314,
           "shot_id": "RTL_F04",
-          "spec_hash": "1d9bd6459a86a5e8cc6acc92758f069d4ef09526b283a0a23cc913a4a2110725",
+          "spec_hash": "c819137cfd083dd1e91f25731b872e2fa56001bf198bd981d99a73f1010c5ae5",
           "storyboard_frame": "1920x1080"
         },
         {
@@ -951,11 +970,12 @@ window.FLUXSPEC_EVAL = {
             "frame": "1920x1080",
             "mode": "offline_fixture",
             "passed": 5,
+            "repro_ssim": 1.0,
             "sha256": "f342083c1e17e5743fb3c17bd3f3d2af8595c070836faf6ba982522a79321828"
           },
           "heaven": {
             "all_pass": true,
-            "applicable": 8,
+            "applicable": 7,
             "checks": {
               "camera_directive": "pass",
               "continuity_reference": "pass",
@@ -965,23 +985,25 @@ window.FLUXSPEC_EVAL = {
               "palette_tokens": "pass",
               "quoted_typography": "n/a",
               "schema_valid": "pass",
-              "seed_locked": "pass",
+              "seed_locked": "n/a",
               "upsampling_off": "n/a"
             },
             "failed": [],
-            "passed": 8,
+            "passed": 7,
             "payload": {
               "aspect_ratio": "16:9",
-              "duration": 8.0,
-              "input_image": "sha256:2b377814d89cc603f297c7bbb7fd308de7cbab26df11a9fe35cf6eab0577e37c",
+              "duration": 8,
+              "generate_audio": true,
+              "keyframes": "sha256:2b377814d89cc603f297c7bbb7fd308de7cbab26df11a9fe35cf6eab0577e37c",
+              "mode": "i2v",
               "prompt": "Short FLUX video: camera pushes from the cog's bow toward Klaus Stortebeker on the helm as the gale breaks, same identity as the anchor, no dialogue. Camera: 40mm anamorphic, locked horizon. Lighting: storm-blue moonlight and warm oil lantern. Continuity anchors: klaus_stortebeker: 1400 North Sea privateer captain in a salt-stained wool coat, weathered jaw, iron belt [#1E2B38, #8C6D46].",
-              "safety_tolerance": 2,
-              "seed": 321
+              "resolution": "hd",
+              "safety_tolerance": 2
             }
           },
           "hell": {
             "all_pass": false,
-            "applicable": 8,
+            "applicable": 7,
             "checks": {
               "camera_directive": "fail",
               "continuity_reference": "fail",
@@ -991,7 +1013,7 @@ window.FLUXSPEC_EVAL = {
               "palette_tokens": "fail",
               "quoted_typography": "n/a",
               "schema_valid": "fail",
-              "seed_locked": "fail",
+              "seed_locked": "n/a",
               "upsampling_off": "n/a"
             },
             "failed": [
@@ -1000,8 +1022,7 @@ window.FLUXSPEC_EVAL = {
               "frame_spec",
               "lighting_directive",
               "palette_tokens",
-              "schema_valid",
-              "seed_locked"
+              "schema_valid"
             ],
             "passed": 1,
             "payload": {
@@ -1016,9 +1037,11 @@ window.FLUXSPEC_EVAL = {
             "added": [
               "aspect_ratio",
               "duration",
-              "input_image",
-              "safety_tolerance",
-              "seed"
+              "generate_audio",
+              "keyframes",
+              "mode",
+              "resolution",
+              "safety_tolerance"
             ],
             "changed": [
               "prompt"
@@ -1029,11 +1052,11 @@ window.FLUXSPEC_EVAL = {
               "width"
             ]
           },
-          "planned_cost_usd": 0.5,
+          "planned_cost_usd": 1.2,
           "requested_frame": "16:9",
           "seed": 321,
           "shot_id": "RTL_VID",
-          "spec_hash": "be362c093fa120e1a0d9fdf9e25cb46cfe43fe1f5dff04671dfcb55c7814f963",
+          "spec_hash": "536ca9ebdba9923b269b5d3b00393b6250c792b524a44b0dbe405e14f7949fea",
           "storyboard_frame": "1920x1080"
         }
       ],
