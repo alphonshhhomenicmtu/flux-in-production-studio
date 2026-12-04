@@ -210,7 +210,7 @@ def test_pending_job_resume_polls_the_accepted_id_without_a_second_post(
         data = getattr(req, "data", None)
         if data:
             body = json.loads(data.decode("utf-8"))
-            seed = int(body["seed"])
+            seed = int(body.get("seed", 321))
             posts.append(seed)
             payload = {
                 "id": f"job-{seed}",

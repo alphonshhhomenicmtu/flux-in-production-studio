@@ -160,7 +160,8 @@ def test_jpeg_live_run_resumes_with_zero_new_posts(monkeypatch: pytest.MonkeyPat
         url = _url(req)
         data = getattr(req, "data", None)
         if data:
-            seed = int(json.loads(data.decode())["seed"])
+            body = json.loads(data.decode())
+            seed = int(body.get("seed", 321))
             posts.append(seed)
             return _Resp(json.dumps({"id": f"job-{seed}", "polling_url": f"https://x.local/poll/{seed}"}).encode())
         if "/poll/" in url:
@@ -214,8 +215,12 @@ def test_per_model_payload_schemas() -> None:
         prompt="p",
         reference_b64=ref,
     )
-    assert video["input_image"] == ref, "the video shot must carry the anchor identity"
-    assert video["duration"] == 8.0
+    assert video["mode"] == "i2v"
+    assert video["keyframes"] == ref, "the video shot must carry the anchor identity in keyframes"
+    assert video["duration"] == 8 and isinstance(video["duration"], int)
+    assert video["resolution"] == "hd"
+    assert "input_image" not in video
+    assert "seed" not in video
     assert "output_format" not in video
 
 

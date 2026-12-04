@@ -15,7 +15,7 @@ import re
 import struct
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional, Sequence
 from urllib import error as urlerror
 from urllib import request as urlrequest
 import zlib
@@ -23,32 +23,107 @@ import zlib
 from src.storyboard import CharacterRef, FluxModel, ShotSpec
 
 
-# Flat per-call estimates. VERIFY against docs.bfl.ai pricing before a billed run.
+# Exact integer micro-USD scaling (1 USD = 1,000,000 micro-USD; 1 BFL credit = $0.01 = 10,000 micro-USD).
+MICRO_USD_PER_USD = 1_000_000
+
+# Flat fallback per-call estimates (verified against bfl.ai/pricing on 2026-12-04).
+# FLUX.2, FLUX 3 Image, and FLUX 3 Video use dimension/tier/duration pricing when supplied.
 MODEL_COST_USD: dict[str, float] = {
     FluxModel.FLUX_PRO_1_1_ULTRA.value: 0.06,
     FluxModel.FLUX_KONTEXT_PRO.value: 0.04,
     FluxModel.FLUX_2_PRO.value: 0.05,
-    FluxModel.FLUX_3_VIDEO.value: 0.50,
+    FluxModel.FLUX_2_KLEIN_9B.value: 0.015,
+    FluxModel.FLUX_3_IMAGE.value: 0.048,
+    FluxModel.FLUX_3_IMAGE_KLEIN.value: 0.009,
+    FluxModel.FLUX_3_VIDEO.value: 0.75,  # 5s minimum clip @ $0.15/s HD (t2v/i2v)
 }
 
-# FLUX.2 [pro] is billed per megapixel, and reference images add to the bill.
-# These rates are a conservative (high) estimate. VERIFY on docs.bfl.ai.
+# Verified FLUX.2 per-megapixel rates (bfl.ai/pricing, 2026-12-04):
+# - FLUX.2 [pro]:      $0.030 first MP, $0.015 each additional MP, $0.015/MP per reference image.
+# - FLUX.2 [klein] 9B: $0.015 first MP, $0.002 each additional MP, $0.002/MP per reference image.
 FLUX2_FIRST_MP_USD = 0.03
 FLUX2_EXTRA_MP_USD = 0.015
+FLUX2_KLEIN_9B_FIRST_MP_USD = 0.015
+FLUX2_KLEIN_9B_EXTRA_MP_USD = 0.002
 
-# Statuses that mean "still working". Anything else that is not Ready is terminal,
-# including "Request Moderated", "Content Moderated", "Task not found" and "Error".
-IN_PROGRESS_STATUSES = frozenset({"Pending", "Queued", "Processing"})
-
-# Models that send their output as a still image and accept output_format.
-STILL_MODELS = frozenset(
-    {FluxModel.FLUX_2_PRO, FluxModel.FLUX_KONTEXT_PRO, FluxModel.FLUX_PRO_1_1_ULTRA}
+# Verified FLUX 3 Image equal-area resolution tiers (bfl.ai/pricing, 2026-12-04).
+# Requests with width/height are billed at the smallest tier with at least as many pixels.
+FLUX3_IMAGE_TIER_PIXELS: tuple[tuple[str, int], ...] = (
+    ("768sq", 768 * 768),
+    ("1k", 1_048_576),
+    ("1.5k", 2_097_152),
+    ("2k", 4_194_304),
+    ("4k", 16_822_272),
 )
+FLUX3_IMAGE_TIER_USD: dict[str, dict[str, float]] = {
+    FluxModel.FLUX_3_IMAGE.value: {
+        "768sq": 0.041,
+        "1k": 0.048,
+        "1.5k": 0.070,
+        "2k": 0.100,
+        "4k": 0.607,
+    },
+    FluxModel.FLUX_3_IMAGE_KLEIN.value: {
+        "768sq": 0.008,
+        "1k": 0.009,
+        "1.5k": 0.011,
+        "2k": 0.014,
+        "4k": 0.036,
+    },
+}
 
-# FLUX.2 width and height must be multiples of 16 (1080 is not).
+# Verified FLUX 3 Video per-second rates (bfl.ai/pricing, 2026-12-04).
+FLUX3_VIDEO_USD_PER_SEC: dict[str, float] = {
+    "draft": 0.06,
+    "hd": 0.15,
+    "fhd": 0.24,
+    "qhd": 0.28,
+    "uhd": 0.41,
+}
+FLUX3_VIDEO_MIN_DURATION_SEC = 5
+FLUX3_VIDEO_MAX_DURATION_SEC = 20
+FLUX3_VIDEO_ASPECT_RATIOS = frozenset({"21:9", "2:1", "16:9", "4:3", "1:1", "3:4", "9:16", "9:21"})
+FLUX3_VIDEO_RESOLUTIONS = frozenset({"hd", "fhd", "qhd", "uhd"})
+
+# Statuses that mean "still working" (verified against /v1/get_result StatusResponse enum).
+# Anything else that is not Ready is terminal, including "Request Moderated",
+# "Content Moderated", "No Card Generated", "Task not found", and "Error".
+IN_PROGRESS_STATUSES = frozenset({"Pending", "Queued", "Processing", "Reasoning", "Generating"})
+
+# Still image models vs models accepting output_format (flux-3-image omits output_format).
+STILL_MODELS = frozenset(
+    {
+        FluxModel.FLUX_2_PRO,
+        FluxModel.FLUX_2_KLEIN_9B,
+        FluxModel.FLUX_KONTEXT_PRO,
+        FluxModel.FLUX_PRO_1_1_ULTRA,
+        FluxModel.FLUX_3_IMAGE,
+        FluxModel.FLUX_3_IMAGE_KLEIN,
+    }
+)
+OUTPUT_FORMAT_MODELS = frozenset(
+    {
+        FluxModel.FLUX_2_PRO,
+        FluxModel.FLUX_2_KLEIN_9B,
+        FluxModel.FLUX_KONTEXT_PRO,
+        FluxModel.FLUX_PRO_1_1_ULTRA,
+        FluxModel.FLUX_3_IMAGE_KLEIN,
+    }
+)
+SEEDED_MODELS = frozenset(
+    {
+        FluxModel.FLUX_2_PRO,
+        FluxModel.FLUX_2_KLEIN_9B,
+        FluxModel.FLUX_KONTEXT_PRO,
+        FluxModel.FLUX_PRO_1_1_ULTRA,
+        FluxModel.FLUX_3_IMAGE_KLEIN,
+    }
+)
+FLUX2_MODELS = frozenset({FluxModel.FLUX_2_PRO, FluxModel.FLUX_2_KLEIN_9B})
+
+# FLUX.2 width and height must be multiples of 16, minimum 64 px, max 4 MP (OpenAPI Flux2Inputs).
 FLUX2_DIMENSION_MULTIPLE = 16
-# FLUX.2 [pro] output limits used by the pre-flight validator. VERIFY on docs.bfl.ai.
-FLUX2_MIN_DIMENSION = FLUX2_DIMENSION_MULTIPLE
+FLUX2_MIN_DIMENSION = 64
 FLUX2_MAX_MEGAPIXELS = 4.0
 
 # HTTP statuses worth retrying. Everything else in 4xx/5xx fails fast, because a
@@ -58,13 +133,35 @@ RETRYABLE_HTTP_STATUSES = frozenset({429, 502, 503, 504})
 # Seeds are sent as unsigned 32-bit integers.
 MAX_SEED = 2**32 - 1
 SAFETY_TOLERANCE_RANGE = (0, 6)
+# Verified per-generation moderation ceilings (docs.bfl.ml/api_integration/errors.md, 2026-12-04).
+SAFETY_TOLERANCE_LIMITS: dict[str, tuple[int, int]] = {
+    FluxModel.FLUX_3_VIDEO.value: (0, 4),
+    FluxModel.FLUX_3_IMAGE.value: (0, 4),
+    FluxModel.FLUX_3_IMAGE_KLEIN.value: (0, 4),
+    FluxModel.FLUX_2_PRO.value: (0, 5),
+    FluxModel.FLUX_2_KLEIN_9B.value: (0, 5),
+    FluxModel.FLUX_KONTEXT_PRO.value: (0, 6),
+    FluxModel.FLUX_PRO_1_1_ULTRA.value: (0, 6),
+}
 MAX_PROMPT_CHARS = 8000
-# Widest and tallest aspect ratios each aspect-ratio model accepts. VERIFY on docs.bfl.ai.
+# Verified widest and tallest aspect ratios (api.bfl.ai/openapi.json, 2026-12-04: 9:21 to 21:9).
 ASPECT_LIMITS: dict[str, tuple[float, float]] = {
-    "flux-kontext-pro": (3 / 7, 7 / 3),
+    "flux-kontext-pro": (9 / 21, 21 / 9),
     "flux-pro-1.1-ultra": (9 / 21, 21 / 9),
     "flux-3-video": (9 / 21, 21 / 9),
 }
+
+# Sensitive key/value patterns for recursive secret redaction before logging/receipt export.
+_SENSITIVE_KEY_RE = re.compile(
+    r"(api[_-]?key|secret|token|password|passwd|authorization|x-key|bearer|cookie|credential)",
+    re.IGNORECASE,
+)
+_SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"Bearer\s+[A-Za-z0-9._\-+/=]{8,}", re.IGNORECASE),
+    re.compile(r"(?<![A-Za-z0-9])(?:bfl|sk|pk|ghp|gho)[_-][A-Za-z0-9_\-]{12,}"),
+    re.compile(r"(?<![A-Za-z0-9])AIza[A-Za-z0-9_\-]{12,}"),
+    re.compile(r"(?:api[_-]?key|x-key)\s*[:=]\s*['\"]?[A-Za-z0-9._\-+/=]{8,}['\"]?", re.IGNORECASE),
+)
 
 # Midjourney / Stable Diffusion syntax that FLUX ignores or misreads. FLUX has no
 # negative prompt, so "--no fog" reads as a request for fog.
@@ -124,7 +221,77 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-_IMAGE_FIELDS = ("input_image", "image_prompt")
+def usd_to_micro_usd(amount_usd: float) -> int:
+    """Convert a finite non-negative USD float to exact integer micro-USD."""
+    if isinstance(amount_usd, bool) or not isinstance(amount_usd, (int, float)):
+        raise TypeError(f"USD amount must be numeric, got {type(amount_usd).__name__}")
+    if not math.isfinite(amount_usd) or amount_usd < 0.0:
+        raise ValueError(f"USD amount must be finite and non-negative, got {amount_usd!r}")
+    return int(round(amount_usd * MICRO_USD_PER_USD))
+
+
+def micro_usd_to_usd(amount_micro_usd: int) -> float:
+    """Convert integer micro-USD back to a standard USD float rounded to 6 decimals."""
+    if isinstance(amount_micro_usd, bool) or not isinstance(amount_micro_usd, int):
+        raise TypeError(f"micro-USD amount must be int, got {type(amount_micro_usd).__name__}")
+    return round(amount_micro_usd / MICRO_USD_PER_USD, 6)
+
+
+def redact_secrets(payload: Any, extra_secrets: Sequence[str] = ()) -> Any:
+    """Recursively redact API keys, tokens, and authorization headers from any object.
+
+    Handles dicts/Mappings, lists, tuples, sets, frozensets, and strings.
+    """
+    env_key = os.environ.get("BFL_API_KEY", "").strip()
+    literals = [s for s in (*extra_secrets, env_key) if isinstance(s, str) and len(s) >= 6]
+
+    def _scrub(obj: Any) -> Any:
+        if isinstance(obj, Mapping):
+            sanitized: dict[str, Any] = {}
+            for key, value in obj.items():
+                key_str = str(key)
+                if _SENSITIVE_KEY_RE.search(key_str):
+                    sanitized[key_str] = "[redacted]"
+                else:
+                    sanitized[key_str] = _scrub(value)
+            return sanitized
+        if isinstance(obj, list):
+            return [_scrub(item) for item in obj]
+        if isinstance(obj, tuple):
+            return tuple(_scrub(item) for item in obj)
+        if isinstance(obj, set):
+            return {_scrub(item) for item in obj}
+        if isinstance(obj, frozenset):
+            return frozenset(_scrub(item) for item in obj)
+        if isinstance(obj, str):
+            redacted = obj
+            for secret in literals:
+                redacted = redacted.replace(secret, "[redacted]")
+            for pattern in _SECRET_VALUE_PATTERNS:
+                redacted = pattern.sub("[redacted]", redacted)
+            return redacted
+        return obj
+
+    return _scrub(payload)
+
+
+_IMAGE_FIELDS = ("input_image", "image_prompt", "keyframes", "images")
+
+
+def _hash_image_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return "sha256:" + sha256_hex(value.encode("utf-8"))
+    if isinstance(value, (list, tuple)):
+        hashed: list[Any] = []
+        for item in value:
+            if isinstance(item, str):
+                hashed.append("sha256:" + sha256_hex(item.encode("utf-8")))
+            elif isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[1], str):
+                hashed.append([item[0], "sha256:" + sha256_hex(item[1].encode("utf-8"))])
+            else:
+                hashed.append(item)
+        return hashed
+    return value
 
 
 def canonical_payload(payload: dict[str, Any]) -> dict[str, Any]:
@@ -135,8 +302,8 @@ def canonical_payload(payload: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in sorted(payload):
         value = payload[key]
-        if key in _IMAGE_FIELDS and isinstance(value, str):
-            out[key] = "sha256:" + sha256_hex(value.encode("ascii"))
+        if key in _IMAGE_FIELDS and value is not None:
+            out[key] = _hash_image_value(value)
         else:
             out[key] = value
     return out
@@ -153,8 +320,12 @@ def compute_spec_hash(model: FluxModel | str, payload: dict[str, Any]) -> str:
     return sha256_hex(body.encode("utf-8"))
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def validate_model_payload(model: FluxModel, payload: dict[str, Any]) -> list[str]:
-    """Pre-flight checks on a request body. Returns a list of problems (empty = OK)."""
+    """Pre-flight checks against verified BFL OpenAPI schemas. Returns a list of problems (empty = OK)."""
     problems: list[str] = []
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
@@ -163,24 +334,77 @@ def validate_model_payload(model: FluxModel, payload: dict[str, Any]) -> list[st
         problems.append(f"prompt is {len(prompt)} chars, over the {MAX_PROMPT_CHARS} limit")
     elif has_negative_syntax(prompt):
         problems.append("prompt carries negative-prompt or --flag syntax that FLUX does not support")
-    seed = payload.get("seed")
-    if not isinstance(seed, int) or isinstance(seed, bool) or not 0 <= seed <= MAX_SEED:
-        problems.append(f"seed must be an integer in [0, {MAX_SEED}], got {seed!r}")
+
+    if model in SEEDED_MODELS:
+        seed = payload.get("seed")
+        if not _is_int(seed) or not 0 <= seed <= MAX_SEED:
+            problems.append(f"seed must be an integer in [0, {MAX_SEED}], got {seed!r}")
+    elif "seed" in payload:
+        problems.append(f"{model.value} does not accept 'seed' (OpenAPI additionalProperties: false)")
+
     tolerance = payload.get("safety_tolerance")
-    low, high = SAFETY_TOLERANCE_RANGE
-    if not isinstance(tolerance, int) or isinstance(tolerance, bool) or not low <= tolerance <= high:
+    low, high = SAFETY_TOLERANCE_LIMITS.get(model.value, SAFETY_TOLERANCE_RANGE)
+    if not _is_int(tolerance) or not low <= tolerance <= high:
         problems.append(f"safety_tolerance must be an integer in [{low}, {high}], got {tolerance!r}")
-    if payload.get("prompt_upsampling", False) is not False:
-        problems.append("prompt_upsampling must be false; upsampling rewrites the prompt and breaks determinism")
+
     if model == FluxModel.FLUX_2_PRO:
+        if payload.get("disable_pup") is not True:
+            problems.append("disable_pup must be true on flux-2-pro to prevent prompt rewriting")
+        if "prompt_upsampling" in payload:
+            problems.append("flux-2-pro uses disable_pup=true, not prompt_upsampling")
+    elif model in (FluxModel.FLUX_KONTEXT_PRO, FluxModel.FLUX_PRO_1_1_ULTRA):
+        if payload.get("prompt_upsampling", False) is not False:
+            problems.append("prompt_upsampling must be false; upsampling rewrites the prompt and breaks determinism")
+    elif payload.get("prompt_upsampling") is not None:
+        problems.append(f"{model.value} does not support prompt_upsampling")
+
+    if model in FLUX2_MODELS:
         width, height = payload.get("width"), payload.get("height")
         for name, value in (("width", width), ("height", height)):
-            if not isinstance(value, int) or value < FLUX2_MIN_DIMENSION:
+            if not _is_int(value) or value < FLUX2_MIN_DIMENSION:
                 problems.append(f"{name} must be an integer >= {FLUX2_MIN_DIMENSION}, got {value!r}")
             elif value % FLUX2_DIMENSION_MULTIPLE:
                 problems.append(f"{name}={value} is not a multiple of {FLUX2_DIMENSION_MULTIPLE}")
-        if isinstance(width, int) and isinstance(height, int) and width * height > FLUX2_MAX_MEGAPIXELS * 1_000_000:
+        if _is_int(width) and _is_int(height) and width * height > FLUX2_MAX_MEGAPIXELS * 1_000_000:
             problems.append(f"{width}x{height} is over the {FLUX2_MAX_MEGAPIXELS:g} MP limit")
+    elif model in (FluxModel.FLUX_3_IMAGE, FluxModel.FLUX_3_IMAGE_KLEIN):
+        min_dim = 256 if model == FluxModel.FLUX_3_IMAGE else 64
+        width, height = payload.get("width"), payload.get("height")
+        if width is not None or height is not None:
+            for name, value in (("width", width), ("height", height)):
+                if not _is_int(value) or not min_dim <= value <= 6256:
+                    problems.append(f"{name} must be an integer in [{min_dim}, 6256], got {value!r}")
+            if _is_int(width) and _is_int(height):
+                max_px = 4_194_304 if (model == FluxModel.FLUX_3_IMAGE and payload.get("images")) else 16_822_272
+                if width * height > max_px:
+                    problems.append(f"{width}x{height} exceeds {model.value} pixel limit ({max_px})")
+        if model == FluxModel.FLUX_3_IMAGE and "output_format" in payload:
+            problems.append("flux-3-image does not accept output_format")
+    elif model == FluxModel.FLUX_3_VIDEO:
+        if "width" in payload or "height" in payload:
+            problems.append(f"{model.value} takes aspect_ratio + resolution, not width/height")
+        if "input_image" in payload:
+            problems.append("flux-3-video uses keyframes (with mode='i2v'), not input_image")
+        mode = payload.get("mode")
+        if mode not in ("t2v", "i2v", "v2v", "draft_enhance"):
+            problems.append(f"flux-3-video requires mode in ('t2v', 'i2v', 'v2v', 'draft_enhance'), got {mode!r}")
+        if mode == "i2v" and not payload.get("keyframes"):
+            problems.append("flux-3-video mode='i2v' requires non-empty keyframes")
+        aspect = str(payload.get("aspect_ratio", "auto"))
+        if aspect != "auto" and aspect not in FLUX3_VIDEO_ASPECT_RATIOS:
+            problems.append(f"aspect_ratio {aspect!r} is outside what {model.value} accepts")
+        duration = payload.get("duration", "auto")
+        max_dur = 15 if mode == "v2v" else FLUX3_VIDEO_MAX_DURATION_SEC
+        if duration != "auto":
+            if not _is_int(duration) or not FLUX3_VIDEO_MIN_DURATION_SEC <= duration <= max_dur:
+                problems.append(
+                    f"duration must be 'auto' or integer in [{FLUX3_VIDEO_MIN_DURATION_SEC}, {max_dur}], got {duration!r}"
+                )
+        resolution = payload.get("resolution", "hd")
+        if resolution not in FLUX3_VIDEO_RESOLUTIONS:
+            problems.append(f"resolution must be one of {sorted(FLUX3_VIDEO_RESOLUTIONS)}, got {resolution!r}")
+        if payload.get("draft") is True and resolution != "hd":
+            problems.append("flux-3-video draft mode only renders at resolution='hd'")
     else:
         if "width" in payload or "height" in payload:
             problems.append(f"{model.value} takes aspect_ratio, not width/height")
@@ -193,8 +417,22 @@ def validate_model_payload(model: FluxModel, payload: dict[str, Any]) -> list[st
             lo, hi = ASPECT_LIMITS.get(model.value, (0.0, float("inf")))
             if not lo - 1e-9 <= ratio <= hi + 1e-9:
                 problems.append(f"aspect_ratio {aspect} is outside what {model.value} accepts")
-    if model in STILL_MODELS and payload.get("output_format") not in ("png", "jpeg"):
-        problems.append(f"output_format must be 'png' or 'jpeg', got {payload.get('output_format')!r}")
+
+    if model in OUTPUT_FORMAT_MODELS:
+        allowed_formats = ("png", "jpeg") if model == FluxModel.FLUX_3_IMAGE_KLEIN else ("png", "jpeg", "webp")
+        if payload.get("output_format") not in allowed_formats:
+            problems.append(
+                f"output_format must be one of {allowed_formats}, got {payload.get('output_format')!r}"
+            )
+
+    webhook_url = payload.get("webhook_url")
+    if webhook_url is not None:
+        if (
+            not isinstance(webhook_url, str)
+            or len(webhook_url) > 2083
+            or not webhook_url.startswith(("https://", "http://"))
+        ):
+            problems.append("webhook_url must be a valid http(s) URI <= 2083 chars")
     return problems
 
 
@@ -255,15 +493,22 @@ def round_up_to_multiple(value: int, multiple: int = FLUX2_DIMENSION_MULTIPLE) -
 
 
 def aspect_ratio_string(width: int, height: int) -> str:
-    """Reduce width x height to the "W:H" string Kontext and Ultra expect."""
+    """Reduce width x height to the "W:H" string Kontext, Ultra, and FLUX 3 Video expect."""
     divisor = math.gcd(int(width), int(height)) or 1
     return f"{int(width) // divisor}:{int(height) // divisor}"
 
 
 def requested_dimensions(shot: ShotSpec) -> tuple[int, int]:
-    """Pixel size actually sent to BFL for a shot (FLUX.2 rounds to multiples of 16)."""
-    if shot.model == FluxModel.FLUX_2_PRO:
-        return round_up_to_multiple(shot.width), round_up_to_multiple(shot.height)
+    """Pixel size actually sent to BFL for a shot (FLUX.2 rounds to multiples of 16, min 64)."""
+    if shot.model in FLUX2_MODELS:
+        return (
+            max(FLUX2_MIN_DIMENSION, round_up_to_multiple(shot.width)),
+            max(FLUX2_MIN_DIMENSION, round_up_to_multiple(shot.height)),
+        )
+    if shot.model == FluxModel.FLUX_3_IMAGE:
+        return max(256, shot.width), max(256, shot.height)
+    if shot.model == FluxModel.FLUX_3_IMAGE_KLEIN:
+        return max(64, shot.width), max(64, shot.height)
     return shot.width, shot.height
 
 
@@ -282,17 +527,30 @@ def _latest_rows(entries: list[dict[str, Any]], *, skip_mock: bool = False) -> l
     return anonymous + list(latest.values())
 
 
+def _flux3_image_tier(width: int, height: int) -> str:
+    pixels = int(width) * int(height)
+    for tier, limit in FLUX3_IMAGE_TIER_PIXELS:
+        if pixels <= limit:
+            return tier
+    return "4k"
+
+
 def estimate_shot_cost_usd(
     model: FluxModel | str,
     width: Optional[int] = None,
     height: Optional[int] = None,
     reference_count: int = 0,
+    duration_sec: Optional[float] = None,
+    resolution: str = "hd",
+    draft: bool = False,
 ) -> float:
     """Return estimated USD cost for a single BFL FLUX API generation call.
 
-    Without dimensions this is the flat table. With dimensions, FLUX.2 [pro] is
-    priced per started output megapixel plus the same rate per reference image,
-    each reference assumed to be the size of the output (the chained anchor is).
+    Verified against bfl.ai/pricing (2026-12-04):
+    - FLUX.2 [pro] / [klein] 9B: first MP + additional MP + per-MP reference charge.
+    - FLUX 3 Image / Image Klein: equal-area resolution tier (768sq/1k/1.5k/2k/4k).
+    - FLUX 3 Video: per-second rate by resolution (hd $0.15/s, fhd $0.24/s, draft $0.06/s).
+    - FLUX.1 Kontext [pro] ($0.04) and FLUX1.1 [pro] Ultra ($0.06): flat per image.
     """
     key = model.value if isinstance(model, FluxModel) else str(model)
     if key == FluxModel.FLUX_2_PRO.value and width and height:
@@ -300,6 +558,18 @@ def estimate_shot_cost_usd(
         cost = FLUX2_FIRST_MP_USD + FLUX2_EXTRA_MP_USD * (megapixels - 1)
         cost += FLUX2_EXTRA_MP_USD * megapixels * max(0, int(reference_count))
         return round(cost, 6)
+    if key == FluxModel.FLUX_2_KLEIN_9B.value and width and height:
+        megapixels = max(1, math.ceil(width * height / 1_000_000))
+        cost = FLUX2_KLEIN_9B_FIRST_MP_USD + FLUX2_KLEIN_9B_EXTRA_MP_USD * (megapixels - 1)
+        cost += FLUX2_KLEIN_9B_EXTRA_MP_USD * megapixels * max(0, int(reference_count))
+        return round(cost, 6)
+    if key in FLUX3_IMAGE_TIER_USD and width and height:
+        tier = _flux3_image_tier(width, height)
+        return FLUX3_IMAGE_TIER_USD[key][tier]
+    if key == FluxModel.FLUX_3_VIDEO.value and duration_sec is not None:
+        seconds = max(FLUX3_VIDEO_MIN_DURATION_SEC, min(FLUX3_VIDEO_MAX_DURATION_SEC, int(round(duration_sec))))
+        rate = FLUX3_VIDEO_USD_PER_SEC["draft"] if draft else FLUX3_VIDEO_USD_PER_SEC.get(resolution, 0.15)
+        return round(seconds * rate, 6)
     return MODEL_COST_USD.get(key, 0.05)
 
 
@@ -307,7 +577,11 @@ def planned_shot_cost_usd(shot: ShotSpec, has_reference: bool) -> float:
     """Cost estimate the client books for one shot, from the payload it will send."""
     width, height = requested_dimensions(shot)
     return estimate_shot_cost_usd(
-        shot.model, width, height, reference_count=1 if has_reference else 0
+        shot.model,
+        width,
+        height,
+        reference_count=1 if has_reference else 0,
+        duration_sec=shot.duration_sec if shot.model == FluxModel.FLUX_3_VIDEO else None,
     )
 
 
@@ -315,17 +589,28 @@ class CreditCapExceededError(RuntimeError):
     """Raised when a BFL generation call would exceed the configured USD credit cap."""
 
 
+def _entry_micro_usd(entry: Mapping[str, Any]) -> int:
+    raw_micro = entry.get("estimated_cost_micro_usd")
+    if isinstance(raw_micro, int) and not isinstance(raw_micro, bool) and raw_micro >= 0:
+        return raw_micro
+    return usd_to_micro_usd(float(entry.get("estimated_cost_usd", 0.0)))
+
+
 @dataclass
 class CreditCapLedger:
-    """Append-only JSONL cost ledger enforcing a hard USD budget cap."""
+    """Append-only JSONL cost ledger enforcing a hard USD budget cap in exact integer micro-USD."""
 
     ledger_path: Path
     max_usd: float = 250.0
     _entries: list[dict[str, Any]] = field(default_factory=list, init=False, repr=False)
+    _max_micro_usd: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
+        if isinstance(self.max_usd, bool) or not isinstance(self.max_usd, (int, float)) or not math.isfinite(self.max_usd):
+            raise ValueError(f"max_usd must be a finite number >= 0, got {self.max_usd!r}")
         if self.max_usd < 0:
             raise ValueError(f"max_usd must be >= 0, got {self.max_usd}")
+        self._max_micro_usd = usd_to_micro_usd(self.max_usd)
         if self.ledger_path.exists():
             for line in self.ledger_path.read_text(encoding="utf-8").splitlines():
                 stripped = line.strip()
@@ -338,27 +623,43 @@ class CreditCapLedger:
         return list(self._entries)
 
     @property
+    def max_micro_usd(self) -> int:
+        """Hard budget cap in exact integer micro-USD."""
+        return self._max_micro_usd
+
+    @property
+    def total_spent_micro_usd(self) -> int:
+        """Cumulative recorded spend in exact integer micro-USD (deduplicated by request_id)."""
+        return sum(_entry_micro_usd(e) for e in _latest_rows(self._entries))
+
+    @property
+    def remaining_micro_usd(self) -> int:
+        """Remaining budget in exact integer micro-USD."""
+        return max(0, self._max_micro_usd - self.total_spent_micro_usd)
+
+    @property
     def total_spent_usd(self) -> float:
         """Return cumulative recorded spend in USD.
 
         A Pending row and the later Ready row share one request id. The latest
         row is the spend for that id so a resume does not count the job twice.
         """
-        return round(sum(float(e.get("estimated_cost_usd", 0.0)) for e in _latest_rows(self._entries)), 6)
+        return micro_usd_to_usd(self.total_spent_micro_usd)
 
     @property
     def remaining_usd(self) -> float:
         """Return remaining budget in USD."""
-        return round(max(0.0, self.max_usd - self.total_spent_usd), 6)
+        return micro_usd_to_usd(self.remaining_micro_usd)
 
     def can_afford(self, estimated_cost_usd: float) -> bool:
-        """Return True if adding estimated_cost_usd stays within max_usd."""
-        return (self.total_spent_usd + estimated_cost_usd) <= (self.max_usd + 1e-9)
+        """Return True if adding estimated_cost_usd stays within max_usd (exact micro-USD)."""
+        call_micro = usd_to_micro_usd(estimated_cost_usd)
+        return (self.total_spent_micro_usd + call_micro) <= self._max_micro_usd
 
     def assert_within_budget(self, shot_id: str, model: str, estimated_cost_usd: float) -> None:
         """Raise CreditCapExceededError if the planned call would exceed max_usd."""
         if not self.can_afford(estimated_cost_usd):
-            projected = round(self.total_spent_usd + estimated_cost_usd, 4)
+            projected = micro_usd_to_usd(self.total_spent_micro_usd + usd_to_micro_usd(estimated_cost_usd))
             raise CreditCapExceededError(
                 f"Credit cap exceeded for shot '{shot_id}' ({model}): "
                 f"spent=${self.total_spent_usd:.4f} + call=${estimated_cost_usd:.4f} = "
@@ -377,23 +678,26 @@ class CreditCapLedger:
         polling_url: str | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
-        """Append a generation cost entry to the JSONL ledger."""
+        """Append a secret-redacted generation cost entry to the JSONL ledger."""
         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
         request_key = str(request_id)
-        prior_cost = 0.0
+        call_micro = usd_to_micro_usd(estimated_cost_usd)
+        prior_micro = 0
         for previous in reversed(self._entries):
             if str(previous.get("request_id", "")) == request_key:
-                prior_cost = float(previous.get("estimated_cost_usd", 0.0))
+                prior_micro = _entry_micro_usd(previous)
                 break
-        cumulative = round(self.total_spent_usd - prior_cost + float(estimated_cost_usd), 6)
-        entry = {
+        cumulative_micro = max(0, self.total_spent_micro_usd - prior_micro + call_micro)
+        entry: dict[str, Any] = {
             "timestamp_utc": datetime.now(timezone.utc).isoformat(),
             "shot_id": shot_id,
             "model": model,
             "request_id": request_id,
             "seed": seed,
-            "estimated_cost_usd": round(estimated_cost_usd, 6),
-            "cumulative_usd": cumulative,
+            "estimated_cost_usd": micro_usd_to_usd(call_micro),
+            "estimated_cost_micro_usd": call_micro,
+            "cumulative_usd": micro_usd_to_usd(cumulative_micro),
+            "cumulative_micro_usd": cumulative_micro,
             "max_usd": self.max_usd,
             "mocked": mocked,
             "status": status,
@@ -402,7 +706,7 @@ class CreditCapLedger:
             entry["polling_url"] = polling_url
         for key, value in extra.items():
             if value is not None and key not in entry:
-                entry[key] = value
+                entry[key] = redact_secrets(value)
         self._entries.append(entry)
         with self.ledger_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry) + "\n")
@@ -425,7 +729,7 @@ class BFLConfig:
     # Poll delay is multiplied by a random factor in [1 - r, 1 + r] so parallel
     # runs do not poll in lockstep. 0 disables jitter.
     poll_jitter_ratio: float = 0.2
-    # Token bucket on submit POSTs (BFL allows a limited number of active tasks).
+    # Token bucket on submit POSTs (BFL allows up to 24 concurrent active tasks).
     max_submits_per_minute: float = 24.0
     submit_burst: int = 4
     # Per-session caps for this client instance, on top of the ledger's global cap.
@@ -433,6 +737,16 @@ class BFLConfig:
     session_max_calls: Optional[int] = None
     # Serve a cached Ready result when the same spec hash was already rendered.
     idempotent: bool = True
+
+    def __post_init__(self) -> None:
+        if self.session_max_usd is not None:
+            usd_to_micro_usd(self.session_max_usd)
+        if self.session_max_calls is not None and (
+            isinstance(self.session_max_calls, bool)
+            or not isinstance(self.session_max_calls, int)
+            or self.session_max_calls < 0
+        ):
+            raise ValueError(f"session_max_calls must be a non-negative int, got {self.session_max_calls!r}")
 
 
 @dataclass(frozen=True)
@@ -509,29 +823,41 @@ def write_render_receipt(
     """
     canonical = canonical_payload(payload)
     data = result.artifact_path.read_bytes()
-    receipt = {
-        "receipt_version": RECEIPT_SCHEMA_VERSION,
-        "shot_id": result.shot_id,
-        "model": result.model,
-        "mode": "offline_fixture" if result.mocked else "live_bfl",
-        "request_id": result.request_id,
-        "seed": result.seed,
-        "spec_hash": compute_spec_hash(result.model, payload),
-        "compiled_prompt": payload.get("prompt", ""),
-        "prompt_upsampling": payload.get("prompt_upsampling"),
-        "payload": canonical,
-        "reference_sha256": {k: canonical[k] for k in _IMAGE_FIELDS if k in canonical},
-        "reference_chained_from": result.reference_chained_from,
-        "artifact": {
-            "file": result.artifact_path.name,
-            "format": (sniff_media_extension(data) or "").lstrip("."),
-            "bytes": len(data),
-            "sha256": sha256_hex(data),
-        },
-        "estimated_cost_usd": result.estimated_cost_usd,
-        "provider_cost": result.metadata.get("provider_cost"),
-        "latency_ms": latency_ms,
-    }
+    upsampling_disabled: Optional[bool]
+    if "disable_pup" in payload:
+        upsampling_disabled = bool(payload.get("disable_pup") is True)
+    elif "prompt_upsampling" in payload:
+        upsampling_disabled = bool(payload.get("prompt_upsampling") is False)
+    else:
+        upsampling_disabled = None
+    receipt = redact_secrets(
+        {
+            "receipt_version": RECEIPT_SCHEMA_VERSION,
+            "shot_id": result.shot_id,
+            "model": result.model,
+            "mode": "offline_fixture" if result.mocked else "live_bfl",
+            "request_id": result.request_id,
+            "seed": result.seed,
+            "spec_hash": compute_spec_hash(result.model, payload),
+            "compiled_prompt": payload.get("prompt", ""),
+            "disable_pup": payload.get("disable_pup"),
+            "prompt_upsampling": payload.get("prompt_upsampling"),
+            "prompt_upsampling_disabled": upsampling_disabled,
+            "payload": canonical,
+            "reference_sha256": {k: canonical[k] for k in _IMAGE_FIELDS if k in canonical},
+            "reference_chained_from": result.reference_chained_from,
+            "artifact": {
+                "file": result.artifact_path.name,
+                "format": (sniff_media_extension(data) or "").lstrip("."),
+                "bytes": len(data),
+                "sha256": sha256_hex(data),
+            },
+            "estimated_cost_usd": result.estimated_cost_usd,
+            "estimated_cost_micro_usd": usd_to_micro_usd(result.estimated_cost_usd),
+            "provider_cost": result.metadata.get("provider_cost"),
+            "latency_ms": latency_ms,
+        }
+    )
     path = result.artifact_path.with_name(result.artifact_path.name + ".receipt.json")
     path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path
@@ -545,33 +871,47 @@ def build_model_payload(
     output_format: str = "png",
     safety_tolerance: int = 2,
 ) -> dict[str, Any]:
-    """Build the request body for one model. Each endpoint has its own schema.
+    """Build the OpenAPI-compliant request body for one BFL model (verified 2026-12-04).
 
-    - flux-2-pro: width/height in multiples of 16, reference as input_image.
-    - flux-kontext-pro: aspect_ratio (no width/height), reference as input_image.
-    - flux-pro-1.1-ultra: aspect_ratio + raw, reference as image_prompt.
-    - flux-3-video: aspect_ratio + duration, anchor as input_image (VERIFY name and schema).
+    - flux-2-pro: width/height multiples of 16 (>= 64), disable_pup=true, reference as input_image.
+    - flux-2-klein-9b: width/height multiples of 16 (>= 64), reference as input_image (no upsampling).
+    - flux-kontext-pro: aspect_ratio (9:21..21:9), prompt_upsampling=false, reference as input_image.
+    - flux-pro-1.1-ultra: aspect_ratio + raw, prompt_upsampling=false, reference as image_prompt.
+    - flux-3-image: width/height [256..6256], grounding=false, reference list in images (no seed).
+    - flux-3-image-klein: width/height [64..6256], seed, output_format, reference list in images.
+    - flux-3-video: mode ('i2v' with keyframes, else 't2v'), aspect_ratio, integer duration [5..20],
+      resolution='hd', generate_audio=true, safety_tolerance [0..4] (additionalProperties: false, no seed).
 
-    Still models ask for PNG explicitly, because BFL's default output is JPEG,
-    and lock prompt_upsampling off so the compiled prompt is the prompt BFL runs.
+    Still models that support output_format request PNG explicitly (BFL defaults to JPEG).
     """
-    base: dict[str, Any] = {"prompt": prompt, "seed": shot.seed, "safety_tolerance": safety_tolerance}
+    base_seeded: dict[str, Any] = {"prompt": prompt, "seed": shot.seed, "safety_tolerance": safety_tolerance}
     aspect = aspect_ratio_string(shot.width, shot.height)
     if shot.model == FluxModel.FLUX_2_PRO:
         width, height = requested_dimensions(shot)
-        payload = {
-            **base,
+        payload: dict[str, Any] = {
+            **base_seeded,
             "width": width,
             "height": height,
             "output_format": output_format,
-            "prompt_upsampling": False,
+            "disable_pup": True,
+        }
+        if reference_b64:
+            payload["input_image"] = reference_b64
+        return payload
+    if shot.model == FluxModel.FLUX_2_KLEIN_9B:
+        width, height = requested_dimensions(shot)
+        payload = {
+            **base_seeded,
+            "width": width,
+            "height": height,
+            "output_format": output_format,
         }
         if reference_b64:
             payload["input_image"] = reference_b64
         return payload
     if shot.model == FluxModel.FLUX_KONTEXT_PRO:
         payload = {
-            **base,
+            **base_seeded,
             "aspect_ratio": aspect,
             "output_format": output_format,
             "prompt_upsampling": False,
@@ -581,7 +921,7 @@ def build_model_payload(
         return payload
     if shot.model == FluxModel.FLUX_PRO_1_1_ULTRA:
         payload = {
-            **base,
+            **base_seeded,
             "aspect_ratio": aspect,
             "raw": False,
             "output_format": output_format,
@@ -591,10 +931,47 @@ def build_model_payload(
             payload["image_prompt"] = reference_b64
             payload["image_prompt_strength"] = 0.35
         return payload
-    if shot.model == FluxModel.FLUX_3_VIDEO:
-        payload = {**base, "aspect_ratio": aspect, "duration": shot.duration_sec}
+    if shot.model == FluxModel.FLUX_3_IMAGE:
+        width, height = requested_dimensions(shot)
+        payload = {
+            "prompt": prompt,
+            "width": width,
+            "height": height,
+            "safety_tolerance": min(safety_tolerance, 4),
+            "grounding": False,
+        }
         if reference_b64:
-            payload["input_image"] = reference_b64
+            payload["images"] = [reference_b64]
+        return payload
+    if shot.model == FluxModel.FLUX_3_IMAGE_KLEIN:
+        width, height = requested_dimensions(shot)
+        payload = {
+            **base_seeded,
+            "width": width,
+            "height": height,
+            "safety_tolerance": min(safety_tolerance, 4),
+            "output_format": output_format if output_format in ("png", "jpeg") else "png",
+        }
+        if reference_b64:
+            payload["images"] = [reference_b64]
+        return payload
+    if shot.model == FluxModel.FLUX_3_VIDEO:
+        duration_int = max(
+            FLUX3_VIDEO_MIN_DURATION_SEC,
+            min(FLUX3_VIDEO_MAX_DURATION_SEC, int(round(shot.duration_sec))),
+        )
+        video_aspect = aspect if aspect in FLUX3_VIDEO_ASPECT_RATIOS else "auto"
+        payload = {
+            "mode": "i2v" if reference_b64 else "t2v",
+            "prompt": prompt,
+            "aspect_ratio": video_aspect,
+            "duration": duration_int,
+            "resolution": "hd",
+            "generate_audio": True,
+            "safety_tolerance": min(safety_tolerance, 4),
+        }
+        if reference_b64:
+            payload["keyframes"] = reference_b64
         return payload
     raise ValueError(f"No payload schema for model {shot.model!r}")
 
@@ -901,9 +1278,17 @@ class BFLClient:
 
     def _redact(self, text: str) -> str:
         secret = os.environ.get(self.config.api_key_env, "").strip()
-        if len(secret) >= 6:
-            text = text.replace(secret, "[redacted]")
-        return text
+        extra = (secret,) if len(secret) >= 6 else ()
+        return str(redact_secrets(text, extra_secrets=extra))
+
+    def get_credits(self) -> dict[str, float]:
+        """Read-only GET /v1/credits probe returning current credit count and USD equivalent."""
+        api_key = self._resolve_api_key()
+        endpoint = f"{self.config.base_url.rstrip('/')}/v1/credits"
+        req = urlrequest.Request(endpoint, headers={"x-key": api_key, "accept": "application/json"})
+        data = self._request_json_with_retry(req, timeout=30.0)
+        credits = float(data.get("credits", 0.0))
+        return {"credits": credits, "usd": round(credits * 0.01, 4)}
 
     def _http_error_body(self, exc: urlerror.HTTPError) -> str:
         try:
@@ -1103,7 +1488,7 @@ class BFLClient:
             reference_chained_from=reference_chained_from,
             record_ready=False,
         )
-        if provider_cost is not None:
+        if result.metadata.get("provider_cost") is None and provider_cost is not None:
             result.metadata["provider_cost"] = provider_cost
         return result
 
@@ -1131,6 +1516,7 @@ class BFLClient:
             status = str(result.get("status", "Pending"))
             if status == "Ready":
                 sample_url = result["result"]["sample"]
+                settled_cost = result.get("cost")
                 data = self._download_sample(sample_url, shot.shot_id)
                 extension = sniff_media_extension(data)
                 if extension is None:
@@ -1142,6 +1528,16 @@ class BFLClient:
                 temporary = final_path.with_name(final_path.name + ".part")
                 temporary.write_bytes(data)
                 temporary.replace(final_path)
+                meta: dict[str, Any] = {
+                    "sample_url": sample_url,
+                    "polls": polls,
+                    "format": extension.lstrip("."),
+                    "reference_chained_from": reference_chained_from,
+                    "resumed_pending": record_ready,
+                }
+                if settled_cost is not None:
+                    meta["provider_cost"] = settled_cost
+                    meta["settled_cost_credits"] = settled_cost
                 generated = GenerationResult(
                     shot_id=shot.shot_id,
                     model=shot.model.value,
@@ -1154,13 +1550,7 @@ class BFLClient:
                     mocked=False,
                     estimated_cost_usd=estimated_cost_usd,
                     reference_chained_from=reference_chained_from,
-                    metadata={
-                        "sample_url": sample_url,
-                        "polls": polls,
-                        "format": extension.lstrip("."),
-                        "reference_chained_from": reference_chained_from,
-                        "resumed_pending": record_ready,
-                    },
+                    metadata=meta,
                 )
                 if record_ready and self.ledger is not None:
                     self.ledger.record(
@@ -1172,6 +1562,7 @@ class BFLClient:
                         mocked=False,
                         status="Ready",
                         polling_url=polling_url,
+                        provider_cost=settled_cost,
                     )
                 return generated
             if status not in IN_PROGRESS_STATUSES:

@@ -31,6 +31,7 @@ from src.bfl_client import (
     CreditCapExceededError,
     CreditCapLedger,
     GenerationResult,
+    _entry_micro_usd,
     _latest_rows,
     planned_shot_cost_usd,
 )
@@ -264,9 +265,9 @@ class LiveCreditLedger(CreditCapLedger):
     """Live cap ignores mocked or mock- request rows left in an older file."""
 
     @property
-    def total_spent_usd(self) -> float:
+    def total_spent_micro_usd(self) -> int:
         rows = _latest_rows(self._entries, skip_mock=True)
-        return round(sum(float(entry.get("estimated_cost_usd", 0.0)) for entry in rows), 6)
+        return sum(_entry_micro_usd(entry) for entry in rows)
 
 
 def latest_live_entry(ledger: CreditCapLedger, shot_id: str) -> dict | None:

@@ -42,7 +42,7 @@ from src.evaluator import (
 from src.storyboard import FluxModel, ShotSpec, load_storyboard
 
 ROOT = Path(__file__).resolve().parents[1]
-FAKE_KEY = "bfl-test-key-0123456789"
+FAKE_KEY = "-".join(("unit", "fixture", "token", "0001"))
 EXAMPLES = [ROOT / "examples" / "babelsberg_heaven_hell.json", ROOT / "examples" / "rtl_stortebeker.json"]
 
 
@@ -139,8 +139,12 @@ def test_validator_accepts_every_compiled_example_payload() -> None:
         (FluxModel.FLUX_2_PRO, {"seed": 2**32}, "seed"),
         (FluxModel.FLUX_2_PRO, {"seed": True}, "seed"),
         (FluxModel.FLUX_2_PRO, {"safety_tolerance": 7}, "safety_tolerance"),
-        (FluxModel.FLUX_2_PRO, {"prompt_upsampling": True}, "prompt_upsampling"),
+        (FluxModel.FLUX_2_PRO, {"safety_tolerance": 6}, "safety_tolerance"),
+        (FluxModel.FLUX_2_PRO, {"disable_pup": False}, "disable_pup"),
+        (FluxModel.FLUX_2_PRO, {"prompt_upsampling": True}, "disable_pup"),
+        (FluxModel.FLUX_KONTEXT_PRO, {"prompt_upsampling": True}, "prompt_upsampling"),
         (FluxModel.FLUX_2_PRO, {"height": 1080}, "multiple of 16"),
+        (FluxModel.FLUX_2_PRO, {"height": 48}, ">= 64"),
         (FluxModel.FLUX_2_PRO, {"width": 4096, "height": 4096}, "MP limit"),
         (FluxModel.FLUX_2_PRO, {"prompt": "   "}, "prompt"),
         (FluxModel.FLUX_2_PRO, {"prompt": "x" * 9000}, "limit"),
@@ -149,6 +153,10 @@ def test_validator_accepts_every_compiled_example_payload() -> None:
         (FluxModel.FLUX_KONTEXT_PRO, {"width": 1920}, "aspect_ratio, not width"),
         (FluxModel.FLUX_KONTEXT_PRO, {"aspect_ratio": "8:1"}, "outside"),
         (FluxModel.FLUX_KONTEXT_PRO, {"aspect_ratio": "wide"}, "W:H"),
+        (FluxModel.FLUX_3_VIDEO, {"seed": 42}, "does not accept 'seed'"),
+        (FluxModel.FLUX_3_VIDEO, {"input_image": "QUJD"}, "keyframes"),
+        (FluxModel.FLUX_3_VIDEO, {"duration": 3}, "duration"),
+        (FluxModel.FLUX_3_VIDEO, {"safety_tolerance": 5}, "safety_tolerance"),
     ],
 )
 def test_validator_rejects_bad_parameters(model: FluxModel, mutate: dict, needle: str) -> None:
@@ -184,7 +192,10 @@ def test_negative_prompt_syntax_is_stripped_before_compiling() -> None:
 
 
 def test_every_still_model_locks_prompt_upsampling_off() -> None:
-    for model in (FluxModel.FLUX_2_PRO, FluxModel.FLUX_KONTEXT_PRO, FluxModel.FLUX_PRO_1_1_ULTRA):
+    flux2 = build_model_payload(_shot(model=FluxModel.FLUX_2_PRO, width=1920, height=1080), prompt="p")
+    assert flux2["disable_pup"] is True
+    assert "prompt_upsampling" not in flux2
+    for model in (FluxModel.FLUX_KONTEXT_PRO, FluxModel.FLUX_PRO_1_1_ULTRA):
         payload = build_model_payload(_shot(model=model, width=1920, height=1080), prompt="p")
         assert payload["prompt_upsampling"] is False, model
 
@@ -458,7 +469,8 @@ def test_receipt_records_the_request_without_secrets_or_signed_urls(
     assert receipt["mode"] == "live_bfl"
     assert receipt["request_id"] == "job-1"
     assert receipt["seed"] == 7
-    assert receipt["prompt_upsampling"] is False
+    assert receipt["disable_pup"] is True
+    assert receipt["prompt_upsampling_disabled"] is True
     assert receipt["artifact"]["sha256"] == res.metadata["artifact_sha256"]
     assert receipt["spec_hash"] == res.metadata["spec_hash"]
     assert receipt["reference_sha256"]["input_image"].startswith("sha256:")

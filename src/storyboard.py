@@ -14,11 +14,14 @@ HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 class FluxModel(str, Enum):
-    """Supported Black Forest Labs FLUX API model endpoints."""
+    """Supported Black Forest Labs FLUX API model endpoints (verified against api.bfl.ai/openapi.json)."""
 
     FLUX_PRO_1_1_ULTRA = "flux-pro-1.1-ultra"
     FLUX_KONTEXT_PRO = "flux-kontext-pro"
     FLUX_2_PRO = "flux-2-pro"
+    FLUX_2_KLEIN_9B = "flux-2-klein-9b"
+    FLUX_3_IMAGE = "flux-3-image"
+    FLUX_3_IMAGE_KLEIN = "flux-3-image-klein"
     FLUX_3_VIDEO = "flux-3-video"
 
 

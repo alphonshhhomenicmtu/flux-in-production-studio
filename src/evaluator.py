@@ -26,16 +26,21 @@ import math
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from src.bfl_client import (
     BFLClient,
     BFLConfig,
-    STILL_MODELS,
+    FLUX2_MODELS,
+    FLUX3_VIDEO_MAX_DURATION_SEC,
+    FLUX3_VIDEO_MIN_DURATION_SEC,
+    SEEDED_MODELS,
+    _entry_micro_usd,
     aspect_ratio_string,
     canonical_payload,
     compute_spec_hash,
     has_negative_syntax,
+    micro_usd_to_usd,
     planned_shot_cost_usd,
     requested_dimensions,
     sha256_hex,
@@ -52,14 +57,14 @@ MAX_PALETTE_DE2000 = 5.0
 PASS, FAIL, NA = "pass", "fail", "n/a"
 
 CHECK_DESCRIPTIONS: dict[str, str] = {
-    "schema_valid": "Payload passes the per-model pre-flight validator",
-    "seed_locked": "Seed sent equals the storyboard seed",
-    "upsampling_off": "prompt_upsampling is explicitly false",
-    "frame_spec": "FLUX.2: width/height are multiples of 16 at the storyboard aspect; Kontext/Ultra: aspect_ratio matches",
+    "schema_valid": "Payload passes the per-model pre-flight validator (verified against api.bfl.ai/openapi.json)",
+    "seed_locked": "Seed sent equals the storyboard seed (n/a for endpoints without a seed field such as flux-3-video)",
+    "upsampling_off": "FLUX.2 [pro] sets disable_pup=true; Kontext/Ultra set prompt_upsampling=false",
+    "frame_spec": "FLUX.2: width/height multiples of 16 (>=64) at aspect; Kontext/Ultra/Video: aspect_ratio (+ mode/duration for video) matches",
     "palette_tokens": "Every anchor #RRGGBB of the referenced characters is in the prompt",
     "camera_directive": "Camera rig text is in the prompt",
     "lighting_directive": "Lighting key text is in the prompt",
-    "continuity_reference": "Shots after a character's first appearance carry a reference image",
+    "continuity_reference": "Shots after a character's first appearance carry a reference (input_image, image_prompt, keyframes, or images)",
     "no_negative_syntax": "No negative-prompt or --flag syntax (FLUX has no negative prompt)",
     "quoted_typography": "Every quoted string in the brief reaches the prompt verbatim",
 }
@@ -95,10 +100,23 @@ def rgb_to_lab(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
     return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
 
 
-def delta_e2000(lab1: tuple[float, float, float], lab2: tuple[float, float, float]) -> float:
-    """CIEDE2000 colour difference (Sharma, Wu, Dalal 2005)."""
+def delta_e2000(
+    lab1: tuple[float, float, float],
+    lab2: tuple[float, float, float],
+    *,
+    k_l: float = 1.0,
+    k_c: float = 1.0,
+    k_h: float = 1.0,
+) -> float:
+    """CIEDE2000 colour difference (Sharma, Wu, Dalal 2005) with finiteness and positivity guards."""
+    for name, val in (("k_l", k_l), ("k_c", k_c), ("k_h", k_h)):
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(val) or val <= 0.0:
+            raise ValueError(f"{name} must be finite and positive, got {val!r}")
     l1, a1, b1 = lab1
     l2, a2, b2 = lab2
+    for component in (l1, a1, b1, l2, a2, b2):
+        if isinstance(component, bool) or not isinstance(component, (int, float)) or not math.isfinite(component):
+            raise ValueError(f"Lab inputs must contain only finite numbers, got {component!r}")
     c1 = math.hypot(a1, b1)
     c2 = math.hypot(a2, b2)
     c_bar = (c1 + c2) / 2
@@ -141,16 +159,16 @@ def delta_e2000(lab1: tuple[float, float, float], lab2: tuple[float, float, floa
     s_c = 1 + 0.045 * cp_bar
     s_h = 1 + 0.015 * cp_bar * t
     r_t = -math.sin(math.radians(2 * d_theta)) * r_c
-    return math.sqrt(
-        (dl / s_l) ** 2
-        + (dc / s_c) ** 2
-        + (d_h / s_h) ** 2
-        + r_t * (dc / s_c) * (d_h / s_h)
-    )
+    term_l = dl / (k_l * s_l)
+    term_c = dc / (k_c * s_c)
+    term_h = d_h / (k_h * s_h)
+    return math.sqrt(max(0.0, term_l**2 + term_c**2 + term_h**2 + r_t * term_c * term_h))
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     cleaned = hex_color.lstrip("#")
+    if len(cleaned) != 6 or not re.fullmatch(r"[0-9A-Fa-f]{6}", cleaned):
+        raise ValueError(f"Invalid 6-digit hex color: {hex_color!r}")
     return int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16)
 
 
@@ -158,6 +176,183 @@ def min_palette_distance(image_path: Path, hex_color: str) -> float:
     """Smallest dE2000 between a hex colour and any cell of a 16x16 thumbnail."""
     target = rgb_to_lab(hex_to_rgb(hex_color))
     return min(delta_e2000(target, rgb_to_lab(cell)) for cell in decode_thumbnail(image_path))
+
+
+# ------------------------------------------------------------------ structural SSIM
+
+
+def _gaussian_kernel_1d(win_size: int, sigma: float) -> list[float]:
+    radius = win_size // 2
+    weights = [math.exp(-0.5 * ((x / sigma) ** 2)) for x in range(-radius, radius + 1)]
+    total = sum(weights)
+    return [w / total for w in weights]
+
+
+def _reflect_index(index: int, length: int) -> int:
+    if length <= 1:
+        return 0
+    while index < 0 or index >= length:
+        if index < 0:
+            index = -index
+        if index >= length:
+            index = 2 * length - 2 - index
+    return index
+
+
+def _convolve_separable_2d(plane: list[list[float]], kernel: list[float]) -> list[list[float]]:
+    height = len(plane)
+    width = len(plane[0])
+    radius = len(kernel) // 2
+    horiz: list[list[float]] = []
+    for y in range(height):
+        row = plane[y]
+        out_row = [0.0] * width
+        for x in range(width):
+            acc = 0.0
+            for k_idx, weight in enumerate(kernel):
+                sx = _reflect_index(x + k_idx - radius, width)
+                acc += row[sx] * weight
+            out_row[x] = acc
+        horiz.append(out_row)
+
+    out: list[list[float]] = []
+    for y in range(height):
+        out_row = [0.0] * width
+        for k_idx, weight in enumerate(kernel):
+            sy = _reflect_index(y + k_idx - radius, height)
+            src_row = horiz[sy]
+            for x in range(width):
+                out_row[x] += src_row[x] * weight
+        out.append(out_row)
+    return out
+
+
+def _normalize_rgb_grid(
+    grid: Sequence[Sequence[Sequence[float]]],
+) -> tuple[list[list[float]], list[list[float]], list[list[float]]]:
+    if not grid:
+        raise ValueError("SSIM image grid must not be empty")
+    height = len(grid)
+    width = len(grid[0])
+    if width == 0:
+        raise ValueError("SSIM image grid rows must not be empty")
+    max_val = 0.0
+    min_val = float("inf")
+    raw_planes: list[list[list[float]]] = [[], [], []]
+    for row in grid:
+        if len(row) != width:
+            raise ValueError("SSIM image grid must be rectangular")
+        r_row: list[float] = []
+        g_row: list[float] = []
+        b_row: list[float] = []
+        for pixel in row:
+            if len(pixel) != 3:
+                raise ValueError(f"Expected RGB pixel of length 3, got length {len(pixel)}")
+            vals: list[float] = []
+            for ch in pixel:
+                if isinstance(ch, bool) or not isinstance(ch, (int, float)) or not math.isfinite(ch):
+                    raise ValueError(f"SSIM pixel values must be finite numbers, got {ch!r}")
+                fv = float(ch)
+                if fv < min_val:
+                    min_val = fv
+                if fv > max_val:
+                    max_val = fv
+                vals.append(fv)
+            r_row.append(vals[0])
+            g_row.append(vals[1])
+            b_row.append(vals[2])
+        raw_planes[0].append(r_row)
+        raw_planes[1].append(g_row)
+        raw_planes[2].append(b_row)
+
+    if min_val < 0.0 or max_val > 255.0:
+        raise ValueError(f"SSIM pixel values out of [0, 1] or [0, 255] range: [{min_val}, {max_val}]")
+    scale = 255.0 if max_val > 1.0 else 1.0
+    if scale != 1.0:
+        for ch_idx in range(3):
+            raw_planes[ch_idx] = [[v / scale for v in row] for row in raw_planes[ch_idx]]
+    return raw_planes[0], raw_planes[1], raw_planes[2]
+
+
+def structural_ssim(
+    grid1: Sequence[Sequence[Sequence[float]]],
+    grid2: Sequence[Sequence[Sequence[float]]],
+    *,
+    win_size: int = 11,
+    sigma: float = 1.5,
+) -> float:
+    """Deterministic Gaussian-windowed Structural SSIM in [-1.0, 1.0] (pure Python stdlib)."""
+    if isinstance(win_size, bool) or not isinstance(win_size, int) or win_size < 1:
+        raise ValueError(f"win_size must be a positive integer, got {win_size!r}")
+    if isinstance(sigma, bool) or not isinstance(sigma, (int, float)) or not math.isfinite(sigma) or sigma <= 0.0:
+        raise ValueError(f"sigma must be finite and positive, got {sigma!r}")
+
+    planes1 = _normalize_rgb_grid(grid1)
+    planes2 = _normalize_rgb_grid(grid2)
+    h1, w1 = len(planes1[0]), len(planes1[0][0])
+    h2, w2 = len(planes2[0]), len(planes2[0][0])
+    if (h1, w1) != (h2, w2):
+        raise ValueError(f"Image dimensions must match for SSIM: {(h1, w1)} vs {(h2, w2)}")
+
+    effective_win = min(win_size, h1, w1)
+    if effective_win % 2 == 0:
+        effective_win = max(1, effective_win - 1)
+    kernel = _gaussian_kernel_1d(effective_win, float(sigma))
+
+    c1 = 0.01**2
+    c2 = 0.03**2
+    total_pixels = h1 * w1
+    channel_scores: list[float] = []
+
+    for x, y in zip(planes1, planes2):
+        mu_x = _convolve_separable_2d(x, kernel)
+        mu_y = _convolve_separable_2d(y, kernel)
+        x_sq = [[v * v for v in row] for row in x]
+        y_sq = [[v * v for v in row] for row in y]
+        xy = [[a * b for a, b in zip(rx, ry)] for rx, ry in zip(x, y)]
+
+        blur_x_sq = _convolve_separable_2d(x_sq, kernel)
+        blur_y_sq = _convolve_separable_2d(y_sq, kernel)
+        blur_xy = _convolve_separable_2d(xy, kernel)
+
+        ssim_sum = 0.0
+        for r in range(h1):
+            mx_r, my_r = mu_x[r], mu_y[r]
+            bx2_r, by2_r, bxy_r = blur_x_sq[r], blur_y_sq[r], blur_xy[r]
+            for c in range(w1):
+                mx = mx_r[c]
+                my = my_r[c]
+                mx2 = mx * mx
+                my2 = my * my
+                mxy = mx * my
+                sx2 = max(0.0, bx2_r[c] - mx2)
+                sy2 = max(0.0, by2_r[c] - my2)
+                sxy = bxy_r[c] - mxy
+                num = (2.0 * mxy + c1) * (2.0 * sxy + c2)
+                den = (mx2 + my2 + c1) * (sx2 + sy2 + c2)
+                ssim_sum += num / den
+        channel_scores.append(ssim_sum / total_pixels)
+
+    score = sum(channel_scores) / 3.0
+    return round(max(-1.0, min(1.0, score)), 6)
+
+
+def image_structural_ssim(
+    path_a: Path,
+    path_b: Path,
+    *,
+    size: int = 32,
+    win_size: int = 7,
+    sigma: float = 1.5,
+) -> float:
+    """Decode two images into size x size RGB grids and compute deterministic Gaussian SSIM."""
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise ValueError(f"size must be a positive integer, got {size!r}")
+    cells_a = decode_thumbnail(path_a, size=size)
+    cells_b = decode_thumbnail(path_b, size=size)
+    grid_a = [cells_a[i * size : (i + 1) * size] for i in range(size)]
+    grid_b = [cells_b[i * size : (i + 1) * size] for i in range(size)]
+    return structural_ssim(grid_a, grid_b, win_size=win_size, sigma=sigma)
 
 
 # ------------------------------------------------------------------ payloads
@@ -199,24 +394,55 @@ def score_payload(
     """Run every spec check on one payload. Values are pass / fail / n/a."""
     prompt = str(payload.get("prompt", ""))
     lowered = prompt.lower()
-    is_still = shot.model in STILL_MODELS
     checks: dict[str, str] = {}
 
     checks["schema_valid"] = PASS if not validate_model_payload(shot.model, payload) else FAIL
-    checks["seed_locked"] = PASS if payload.get("seed") == shot.seed else FAIL
-    if is_still:
+    if shot.model in SEEDED_MODELS:
+        checks["seed_locked"] = PASS if payload.get("seed") == shot.seed else FAIL
+    else:
+        checks["seed_locked"] = NA
+
+    if shot.model == FluxModel.FLUX_2_PRO:
+        checks["upsampling_off"] = (
+            PASS if payload.get("disable_pup") is True and "prompt_upsampling" not in payload else FAIL
+        )
+    elif shot.model in (FluxModel.FLUX_KONTEXT_PRO, FluxModel.FLUX_PRO_1_1_ULTRA):
         checks["upsampling_off"] = PASS if payload.get("prompt_upsampling") is False else FAIL
     else:
         checks["upsampling_off"] = NA
 
-    if shot.model == FluxModel.FLUX_2_PRO:
+    if shot.model in FLUX2_MODELS:
+        width, height = payload.get("width"), payload.get("height")
+        ok = (
+            isinstance(width, int)
+            and not isinstance(width, bool)
+            and isinstance(height, int)
+            and not isinstance(height, bool)
+            and width >= 64
+            and height >= 64
+            and width % 16 == 0
+            and height % 16 == 0
+            and resolution_gate(width, height, shot.width, shot.height)[0]
+        )
+        checks["frame_spec"] = PASS if ok else FAIL
+    elif shot.model in (FluxModel.FLUX_3_IMAGE, FluxModel.FLUX_3_IMAGE_KLEIN):
         width, height = payload.get("width"), payload.get("height")
         ok = (
             isinstance(width, int)
             and isinstance(height, int)
-            and width % 16 == 0
-            and height % 16 == 0
             and resolution_gate(width, height, shot.width, shot.height)[0]
+        )
+        checks["frame_spec"] = PASS if ok else FAIL
+    elif shot.model == FluxModel.FLUX_3_VIDEO:
+        want = aspect_ratio_string(shot.width, shot.height)
+        want_dur = max(FLUX3_VIDEO_MIN_DURATION_SEC, min(FLUX3_VIDEO_MAX_DURATION_SEC, int(round(shot.duration_sec))))
+        want_mode = "i2v" if expects_reference else "t2v"
+        ok = (
+            payload.get("aspect_ratio") == want
+            and payload.get("mode") == want_mode
+            and payload.get("duration") == want_dur
+            and "width" not in payload
+            and "height" not in payload
         )
         checks["frame_spec"] = PASS if ok else FAIL
     else:
@@ -232,7 +458,12 @@ def score_payload(
     checks["camera_directive"] = PASS if shot.camera_rig.lower() in lowered else FAIL
     checks["lighting_directive"] = PASS if shot.lighting_key.lower() in lowered else FAIL
     if expects_reference:
-        has_ref = bool(payload.get("input_image") or payload.get("image_prompt"))
+        has_ref = bool(
+            payload.get("input_image")
+            or payload.get("image_prompt")
+            or payload.get("keyframes")
+            or payload.get("images")
+        )
         checks["continuity_reference"] = PASS if has_ref else FAIL
     else:
         checks["continuity_reference"] = NA
@@ -301,6 +532,7 @@ def score_artifact(
     if ext in (".png", ".jpg"):
         width, height = image_dimensions(path)
         detail["frame"] = f"{width}x{height}"
+        detail["repro_ssim"] = round(image_structural_ssim(path, second.artifact_path, size=16, win_size=5), 4)
         checks["frame_size"] = PASS if resolution_gate(width, height, shot.width, shot.height)[0] else FAIL
     else:
         checks["frame_size"] = NA
@@ -426,7 +658,7 @@ def evaluate_storyboard(storyboard: Storyboard, max_usd: float = 250.0) -> dict[
 
 
 def live_spend_usd(ledger_path: Optional[Path]) -> tuple[float, int]:
-    """Sum the latest non-mock rows of a live ledger. (0.0, 0) when there is none."""
+    """Sum the latest non-mock rows of a live ledger in exact micro-USD. (0.0, 0) when absent."""
     if ledger_path is None or not ledger_path.is_file():
         return 0.0, 0
     latest: dict[str, dict[str, Any]] = {}
@@ -437,9 +669,9 @@ def live_spend_usd(ledger_path: Optional[Path]) -> tuple[float, int]:
         if row.get("mocked") or str(row.get("request_id", "")).startswith("mock-"):
             continue
         latest[str(row.get("request_id"))] = row
-    total = sum(float(r.get("estimated_cost_usd", 0.0)) for r in latest.values())
+    total_micro = sum(_entry_micro_usd(r) for r in latest.values())
     ready = sum(1 for r in latest.values() if r.get("status") == "Ready")
-    return round(total, 6), ready
+    return micro_usd_to_usd(total_micro), ready
 
 
 def run_eval(
