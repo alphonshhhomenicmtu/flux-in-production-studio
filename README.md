@@ -12,24 +12,25 @@ Pre-build production pipeline and interactive Storyboard and Shot-Continuity Stu
 ## 30-Second Judge Quickstart
 
 ```bash
-# 1. Run full automated QA & pipeline tests (118/118 passing, $0 spend)
+# 1. Run full automated QA & pipeline tests (125/125 passing, $0 spend)
 uv run --with pytest pytest -q
 
 # 1b. Score naive (Hell) vs compiled (Heaven) payloads; writes evals/results.json + web/eval-data.js
 uv run python -m src.cli eval --storyboard examples/babelsberg_heaven_hell.json --rtl-package \
   --out evals/results.json --web-out web/eval-data.js
 
-# 2. Generate a full 1080p/24fps storyboard + manifest in offline mock mode ($0 spend)
-uv run python -m src.cli run --storyboard examples/babelsberg_heaven_hell.json --out dist/babelsberg --mock
+# 2. Generate the 8-shot Studio Babelsberg Final Cut (58s, 1,392 frames @ 24fps) + continuity & editorial bundle ($0 mock)
+uv run python scripts/run_bfl_production.py --storyboard examples/babelsberg_final_8shot.json --out dist/babelsberg_final --max-usd 150.0 --mock
 
-# 3. Exercise the Credit-Cap Cost Ledger & resume-safe BFL runner ($0 mock)
-uv run python scripts/run_bfl_production.py --storyboard examples/babelsberg_heaven_hell.json --out dist/babelsberg --max-usd 250.0 --mock
+# 3. Audit shot-to-shot continuity (CIEDE2000, SSIM, Bhattacharyya histogram, exposure dL*) & export NLE bundle (.edl / .otio / .csv)
+uv run python -m src.cli audit-continuity --storyboard examples/babelsberg_final_8shot.json --frames-dir dist/babelsberg_final/frames --out dist/babelsberg_final/continuity_report.json
+uv run python -m src.cli export-editorial --storyboard examples/babelsberg_final_8shot.json --out-dir dist/babelsberg_final/editorial --continuity-report dist/babelsberg_final/continuity_report.json
 
 # 4. Dry-run the RTL credit package under the $5 smoke cap ($0, no network)
 uv run python scripts/run_real_rtl_credits.py --out dist/rtl_dry --max-usd 5
 ```
 
-`uv run --with pytest pytest -q` on 2026-12-04: **118 passed** with zero third-party runtime dependencies (`dependencies = []`). That covers resume without re-billing (PNG and JPEG samples), dry-run ledger isolation, FFmpeg EBU R128 `-14.2 LUFS` loudness, verified live BFL OpenAPI request schemas and pricing, exact integer micro-USD budget accounting, recursive secret redaction, Gaussian Structural SSIM, pure-Python Hell-vs-Heaven comparison grid export, and the guardrails below. No BFL credits have been spent yet; every number on this page comes from offline runs. A `tests/conftest.py` guard strips `BFL_API_KEY` and blocks `urlopen` in every test, so the suite cannot spend credits even with a real key exported. There is no `SUBMISSION_READY.md` in this repo; this README is the judge-facing note.
+`python3 -m pytest -q` on 2026-12-07: **125 passed** with zero third-party runtime dependencies (`dependencies = []`). That covers resume without re-billing (PNG and JPEG samples), dry-run ledger isolation, FFmpeg EBU R128 `-14.2 LUFS` loudness, verified live BFL OpenAPI request schemas and pricing, exact integer micro-USD budget accounting, recursive secret redaction, Gaussian Structural SSIM, pure-Python Hell-vs-Heaven comparison grid export, quantitative sequence continuity auditing (`src/continuity_audit.py`), NLE editorial exports (`src/editorial_export.py` — CMX 3600 `.edl`, OpenTimelineIO `.otio`, and formula-safe shot-sheet `.csv`), the full 8-shot Studio Babelsberg Final Cut (`examples/babelsberg_final_8shot.json`), Web Studio headless runtime checks, and the guardrails below. No BFL credits have been spent yet; every number on this page comes from offline runs. A `tests/conftest.py` guard strips `BFL_API_KEY` and blocks `urlopen` in every test, so the suite cannot spend credits even with a real key exported. There is no `SUBMISSION_READY.md` in this repo; this README is the judge-facing note.
 
 ## Spend Safety (what stops a wasted or double-billed call)
 
@@ -108,7 +109,9 @@ What this does and does not show: the payload columns are a real measurement of 
 4. **1080p / 24fps Cinema Assembler (`src/assembler.py`)**: Builds an FFmpeg filtergraph & command plan for **1920x1080 @ 24fps (`yuv420p`)** with **EBU R128 `-14 LUFS`** loudness normalization and exports a reproducible `shot_manifest.json`.
 5. **Broadcast Mastering QA Auditor (`src/master_qa.py`)**: Verifies rendered MP4 masters (`1920x1080`, `24 fps`, duration bounds, `-14.2 ± 1.0 LUFS` via `ffprobe`/`ffmpeg ebur128`) and generates storyboard contact sheets & `qa_report.json`.
 6. **Spec Evaluator & Pure-Python Comparison Grid (`src/evaluator.py`, `src/comparison_grid.py`)**: Scores Hell vs. Heaven payloads, runs guarded Sharma (2005) CIEDE2000 + Gaussian Structural SSIM, and renders deterministic side-by-side PNG comparison grids with anchor hex swatches, `dE00`, `SSIM`, cost, and `PASS/FAIL` badges.
-7. **Interactive Storyboard Studio (`web/`)**: Static web app with no API key. A badge at the top says whether the data came from offline fixtures or the live BFL API. It shows the Hell-vs-Heaven payloads side by side with every check, and a credit meter (live spend, planned spend per pass, hard cap), all read from the generated `web/eval-data.js`. It also visualizes both example productions (**Studio Babelsberg, Threshold: Heaven or Hell** and **RTL, Störtebeker: Equal Sharers**) with a 24fps shot timeline, consistency anchor matrix, `-14 LUFS` mastering readout, FLUX prompt-diff inspector, and exportable `shot_manifest.json`.
+7. **Quantitative Sequence Continuity Auditor (`src/continuity_audit.py`)**: Evaluates decoded frames across adjacent cuts and shared character anchor links using CIELAB mean `(L*, a*, b*)`, BT.709 luminance, p90-p10 contrast, highlight clip / shadow crush ratios, warmth index, Gaussian full-frame & center-crop SSIM, and Bhattacharyya RGB histogram similarity. Distinguishes intentional lighting-register shifts (e.g., Heaven zenith to Hell molten) from accidental exposure drift and emits deterministic `continuity_report.json` repair queues targeting `flux-kontext-pro` or `flux-2-pro`.
+8. **Studio Editorial Handoff Exporter (`src/editorial_export.py`)**: Exports 24fps non-drop-frame SMPTE (`01:00:00:00`) **CMX 3600 `.edl`** (with GREEN/RED continuity locators), **ASWF OpenTimelineIO `.otio`** (`Timeline.1` video + EBU R128 `-14.2 LUFS` audio track + FLUX provenance metadata), and **RFC-4180 formula-safe Shot-Sheet `.csv`** for DaVinci Resolve, Avid Media Composer, Premiere Pro, and producer spreadsheets.
+9. **Interactive Storyboard Studio (`web/`)**: Static web app with no API key. A badge at the top says whether the data came from offline fixtures or the live BFL API. It covers three tracks (**Studio Babelsberg 3-Shot Eval**, **Studio Babelsberg 8-Shot Final Cut — 58s / 1,392 frames**, and **RTL Störtebeker**), with side-by-side Hell-vs-Heaven payload diffs, a credit meter plus an interactive `$150` top-up spend simulator, a 24fps shot timeline, a **Filmstrip & Shot-to-Shot Continuity QC Workbench** (live Sharma CIEDE2000, exposure `dL*`, warmth shift, register pills, and BFL repair routing), consistency anchor matrix, `-14 LUFS` mastering readout, and 1-click `.json` / `.edl` / `.otio` / `.csv` preview and download.
 
 ## Preview Frames (`docs/frames/`)
 

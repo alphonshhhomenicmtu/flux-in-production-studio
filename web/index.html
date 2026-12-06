@@ -27,7 +27,10 @@
         </div>
         <div class="track-switcher" role="tablist" aria-label="Production Track">
           <button id="btn-babelsberg" class="tab-btn active" type="button">
-            Studio Babelsberg &mdash; Heaven or Hell
+            Babelsberg &mdash; 3-Shot Eval
+          </button>
+          <button id="btn-babelsberg-final" class="tab-btn" type="button">
+            Babelsberg &mdash; 8-Shot Final Cut (58s)
           </button>
           <button id="btn-stortebeker" class="tab-btn" type="button">
             RTL &mdash; St&ouml;rtebeker
@@ -51,10 +54,11 @@
 
         <section class="card col-4">
           <div class="card-head">
-            <h2>Credit budget</h2>
+            <h2>Credit budget &amp; $150 simulator</h2>
             <span class="pill pill-blue" id="budget-pill"></span>
           </div>
           <div id="budget-panel"></div>
+          <div id="budget-simulator" class="sim-box"></div>
         </section>
 
         <section class="card col-12">
@@ -64,6 +68,21 @@
           </div>
           <div class="timeline-track" id="timeline-track"></div>
           <div class="shot-detail" id="shot-detail"></div>
+        </section>
+
+        <section class="card col-12">
+          <div class="card-head">
+            <h2>Filmstrip &amp; Shot-to-Shot Continuity QC Workbench</h2>
+            <div class="diff-selectors">
+              <span class="muted">Cut:</span>
+              <select id="qc-shot-a" aria-label="Continuity Shot A"></select>
+              <span class="muted">&rarr;</span>
+              <select id="qc-shot-b" aria-label="Continuity Shot B"></select>
+              <span class="pill pill-green" id="qc-verdict-pill"></span>
+            </div>
+          </div>
+          <div class="filmstrip-row" id="qc-filmstrip"></div>
+          <div id="qc-diff-panel"></div>
         </section>
 
         <section class="card col-12">
@@ -114,10 +133,17 @@
 
         <section class="card col-6">
           <div class="card-head">
-            <h2>Exportable <code>shot_manifest.json</code></h2>
+            <h2>Studio Editorial &amp; Manifest Exports</h2>
             <div class="btn-group">
-              <button id="btn-copy-json" class="action-btn" type="button">Copy JSON</button>
-              <button id="btn-download-json" class="action-btn primary" type="button">Download Manifest</button>
+              <button id="btn-view-json" class="action-btn primary" type="button">JSON</button>
+              <button id="btn-view-edl" class="action-btn" type="button">EDL</button>
+              <button id="btn-view-otio" class="action-btn" type="button">OTIO</button>
+              <button id="btn-view-csv" class="action-btn" type="button">CSV</button>
+              <button id="btn-copy-json" class="action-btn" type="button">Copy</button>
+              <button id="btn-download-json" class="action-btn primary" type="button">Manifest</button>
+              <button id="btn-download-edl" class="action-btn" type="button">.edl</button>
+              <button id="btn-download-otio" class="action-btn" type="button">.otio</button>
+              <button id="btn-download-csv" class="action-btn" type="button">.csv</button>
             </div>
           </div>
           <pre class="json-viewer" id="json-viewer"></pre>

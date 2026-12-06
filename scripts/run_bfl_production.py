@@ -20,6 +20,8 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.assembler import assemble_film
 from src.bfl_client import BFLClient, BFLConfig, CreditCapExceededError, CreditCapLedger
 from src.consistency import PaletteDriftReport, check_shot_consistency
+from src.continuity_audit import audit_sequence_continuity
+from src.editorial_export import export_editorial_bundle
 from src.master_qa import BroadcastSpec, audit_master, generate_contact_sheet
 from src.storyboard import Storyboard, load_storyboard, validate_storyboard
 
@@ -122,6 +124,19 @@ def run_production(
         out_dir / "contact_sheet.png",
     )
 
+    frame_map = {r.shot_id: r.artifact_path for r in gen_results}
+    continuity_report = audit_sequence_continuity(
+        storyboard,
+        frame_map,
+        out_json=out_dir / "continuity_report.json",
+    )
+    editorial_bundle = export_editorial_bundle(
+        storyboard,
+        out_dir / "editorial",
+        artifact_paths=frame_map,
+        continuity_report=continuity_report,
+    )
+
     qa_report = None
     if render_mp4 and assembly_plan.output_mp4.exists():
         qa = audit_master(
@@ -139,6 +154,11 @@ def run_production(
         "live": live,
         "shots_generated": len(gen_results),
         "all_consistency_passed": all(r.passed for r in consistency_reports),
+        "sequence_continuity_score": continuity_report["summary"]["sequence_score_100"],
+        "continuity_report": str(out_dir / "continuity_report.json"),
+        "editorial_edl": editorial_bundle["edl_path"],
+        "editorial_otio": editorial_bundle["otio_path"],
+        "editorial_shot_sheet_csv": editorial_bundle["shot_sheet_csv_path"],
         "ledger_path": str(resolved_ledger_path),
         "total_spent_usd": ledger.total_spent_usd,
         "remaining_usd": ledger.remaining_usd,

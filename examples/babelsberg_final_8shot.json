@@ -1,0 +1,131 @@
+{
+  "project_title": "Threshold: Heaven or Hell (Final 8-Shot Cut)",
+  "track": "studio_babelsberg",
+  "aspect_ratio": "16:9",
+  "target_fps": 24,
+  "target_lufs": -14.2,
+  "characters": {
+    "runner_lead": {
+      "description": "Weathered runner in charcoal tactical coat, copper-toned rim light, grounded boots",
+      "anchor_hex_palette": ["#2B2D38", "#C87D55"]
+    },
+    "inferno_guardian": {
+      "description": "Ember-scarred silhouette emerging from volcanic ash and molten gold fissures",
+      "anchor_hex_palette": ["#8C2F1B", "#D97B29"]
+    }
+  },
+  "shots": [
+    {
+      "shot_id": "BB_001",
+      "scene_title": "Live-Plate Grounded Entry",
+      "prompt": "Runner sprinting across wet basalt causeway matching the 14s Babelsberg live-action plate, locked ground contact shadow, mist parting around boots, photorealistic cinema frame",
+      "model": "flux-kontext-pro",
+      "duration_sec": 6.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 101,
+      "camera_rig": "35mm anamorphic Steadicam tracking left-to-right",
+      "lighting_key": "cool overcast shaft breaking through high clouds",
+      "character_refs": ["runner_lead"]
+    },
+    {
+      "shot_id": "BB_002A",
+      "scene_title": "Neuen Kammern Splat Archway",
+      "prompt": "Weathered runner entering the Neuen Kammern Baroque marble vault aligned to Gaussian splat geometry, gilded frieze details, shallow depth of field",
+      "model": "flux-2-klein-9b",
+      "duration_sec": 6.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 102,
+      "camera_rig": "35mm anamorphic Steadicam forward push",
+      "lighting_key": "cool overcast shaft breaking through Baroque skylight",
+      "character_refs": ["runner_lead"]
+    },
+    {
+      "shot_id": "BB_002B",
+      "scene_title": "Splat Cloud-Break Heaven Register",
+      "prompt": "Neuen Kammern cathedral ceiling dissolving into sunlit cirrus clouds, runner mid-stride in silhouette, warm volumetric god-rays across marble columns",
+      "model": "flux-3-image",
+      "duration_sec": 7.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 103,
+      "camera_rig": "35mm anamorphic continuous push-in crane",
+      "lighting_key": "warm volumetric zenith backlight",
+      "character_refs": ["runner_lead"]
+    },
+    {
+      "shot_id": "BB_003A",
+      "scene_title": "Mirror Threshold Bifurcation",
+      "prompt": "Runner pausing before a fractured floor-to-ceiling baroque mirror reflecting sunlit marble on the left and glowing volcanic basalt fissures on the right",
+      "model": "flux-kontext-pro",
+      "duration_sec": 7.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 104,
+      "camera_rig": "40mm anamorphic locked two-axis split dolly",
+      "lighting_key": "dual-lighting mirror split between warm zenith and molten amber",
+      "character_refs": ["runner_lead", "inferno_guardian"]
+    },
+    {
+      "shot_id": "BB_003B",
+      "scene_title": "Infernal Fracture & Guardian Emergence",
+      "prompt": "Basalt hall floor cracking into molten ember rivers, heat haze rising, runner shielding face while inferno guardian ascends from volcanic ash",
+      "model": "flux-3-video",
+      "duration_sec": 8.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 105,
+      "camera_rig": "28mm low-angle dolly track",
+      "lighting_key": "high-contrast molten orange underlight",
+      "character_refs": ["inferno_guardian", "runner_lead"]
+    },
+    {
+      "shot_id": "BB_004",
+      "scene_title": "Purgatory Corridor Pursuit",
+      "prompt": "Continuous Steadicam pursuit through collapsing baroque colonnade laced with glowing volcanic veins, sparks drifting past runner coat",
+      "model": "flux-2-pro",
+      "duration_sec": 8.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 106,
+      "camera_rig": "32mm anamorphic Steadicam match cut",
+      "lighting_key": "high-contrast molten crimson underlight with ash smoke",
+      "character_refs": ["runner_lead", "inferno_guardian"]
+    },
+    {
+      "shot_id": "BB_005",
+      "scene_title": "Climax Confrontation",
+      "prompt": "Runner and inferno guardian facing each other across a glowing basalt chasm beneath a single overhead shaft of cold daylight breaking through volcanic ash",
+      "model": "flux-3-video",
+      "duration_sec": 8.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 107,
+      "camera_rig": "28mm dramatic low-angle arc dolly",
+      "lighting_key": "high-contrast molten basalt underlight against zenith shaft",
+      "character_refs": ["inferno_guardian", "runner_lead"]
+    },
+    {
+      "shot_id": "BB_006",
+      "scene_title": "Final Judgment Tableau & Title Plate",
+      "prompt": "Wide static cinema tableau of the fractured marble vault settling into calm ember dusk with crisp engraved title \"THRESHOLD: HEAVEN OR HELL\" centered in the safe zone",
+      "model": "flux-3-image-klein",
+      "duration_sec": 8.0,
+      "width": 1920,
+      "height": 1080,
+      "fps": 24,
+      "seed": 108,
+      "camera_rig": "50mm anamorphic locked tripod master",
+      "lighting_key": "warm zenith backlight over cooling basalt dusk",
+      "character_refs": ["runner_lead"]
+    }
+  ]
+}
