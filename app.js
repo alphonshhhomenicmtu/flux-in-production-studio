@@ -72,6 +72,161 @@ const PRODUCTIONS = {
       }
     ]
   },
+  babelsberg_final: {
+    project_title: "Threshold: Heaven or Hell (Final 8-Shot Cut)",
+    track: "studio_babelsberg",
+    aspect_ratio: "16:9",
+    target_fps: 24,
+    target_lufs: -14.2,
+    total_duration_sec: 58.0,
+    shot_count: 8,
+    all_consistency_passed: true,
+    measured_lufs: -14.2,
+    true_peak_dbtp: -1.5,
+    lra_lu: 4.1,
+    loudness_basis: "sample_card",
+    loudness_note: "Full 8-shot Studio Babelsberg Final Cut manifest (examples/babelsberg_final_8shot.json, 58.0s / 1392 frames @ 24fps). Offline fixture preview staged for immediate live BFL top-up execution ($137.79 planned + $12.21 retry reserve = $150.00 cap).",
+    characters: {
+      runner_lead: {
+        description: "Weathered runner in charcoal tactical coat, copper-toned rim light, grounded boots",
+        anchor_hex_palette: ["#2B2D38", "#C87D55"]
+      },
+      inferno_guardian: {
+        description: "Ember-scarred silhouette emerging from volcanic ash and molten gold fissures",
+        anchor_hex_palette: ["#8C2F1B", "#D97B29"]
+      }
+    },
+    shots: [
+      {
+        shot_id: "BB_001",
+        scene_title: "Live-Plate Grounded Entry",
+        flux_model: "flux-kontext-pro",
+        seed: 101,
+        duration_sec: 6.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "35mm anamorphic Steadicam tracking left-to-right",
+        lighting_key: "cool overcast shaft breaking through high clouds",
+        character_refs: ["runner_lead"],
+        source_plate_path: null,
+        source_note: "Matches 14s Studio Babelsberg live-action clip; offline pre-vis until live top-up lands.",
+        prompt: "Runner sprinting across wet basalt causeway matching the 14s Babelsberg live-action plate, locked ground contact shadow, mist parting around boots, photorealistic cinema frame",
+        consistency: { passed: true, dominant_hex: "#2B2D38", max_palette_delta: 0.0042 }
+      },
+      {
+        shot_id: "BB_002A",
+        scene_title: "Neuen Kammern Splat Archway",
+        flux_model: "flux-2-klein-9b",
+        seed: 102,
+        duration_sec: 6.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "35mm anamorphic Steadicam forward push",
+        lighting_key: "cool overcast shaft breaking through Baroque skylight",
+        character_refs: ["runner_lead"],
+        source_plate_path: null,
+        source_note: "Neuen Kammern Gaussian splat vault geometry lock; chains runner_lead from BB_001.",
+        prompt: "Weathered runner entering the Neuen Kammern Baroque marble vault aligned to Gaussian splat geometry, gilded frieze details, shallow depth of field",
+        consistency: { passed: true, dominant_hex: "#2E313D", max_palette_delta: 0.0112 }
+      },
+      {
+        shot_id: "BB_002B",
+        scene_title: "Splat Cloud-Break Heaven Register",
+        flux_model: "flux-3-image",
+        seed: 103,
+        duration_sec: 7.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "35mm anamorphic continuous push-in crane",
+        lighting_key: "warm volumetric zenith backlight",
+        character_refs: ["runner_lead"],
+        source_plate_path: null,
+        source_note: "Heaven register shift; 2k hero plate chained to runner_lead palette.",
+        prompt: "Neuen Kammern cathedral ceiling dissolving into sunlit cirrus clouds, runner mid-stride in silhouette, warm volumetric god-rays across marble columns",
+        consistency: { passed: true, dominant_hex: "#C87D55", max_palette_delta: 0.0185 }
+      },
+      {
+        shot_id: "BB_003A",
+        scene_title: "Mirror Threshold Bifurcation",
+        flux_model: "flux-kontext-pro",
+        seed: 104,
+        duration_sec: 7.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "40mm anamorphic locked two-axis split dolly",
+        lighting_key: "dual-lighting mirror split between warm zenith and molten amber",
+        character_refs: ["runner_lead", "inferno_guardian"],
+        source_plate_path: null,
+        source_note: "Dual-register mirror bifurcation introducing inferno_guardian silhouette.",
+        prompt: "Runner pausing before a fractured floor-to-ceiling baroque mirror reflecting sunlit marble on the left and glowing volcanic basalt fissures on the right",
+        consistency: { passed: true, dominant_hex: "#9B6244", max_palette_delta: 0.0641 }
+      },
+      {
+        shot_id: "BB_003B",
+        scene_title: "Infernal Fracture & Guardian Emergence",
+        flux_model: "flux-3-video",
+        seed: 105,
+        duration_sec: 8.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "28mm low-angle dolly track",
+        lighting_key: "high-contrast molten orange underlight",
+        character_refs: ["inferno_guardian", "runner_lead"],
+        source_plate_path: null,
+        source_note: "FLUX 3 Video i2v HD/FHD hero motion take keyed from QA-passed BB_003A.",
+        prompt: "Basalt hall floor cracking into molten ember rivers, heat haze rising, runner shielding face while inferno guardian ascends from volcanic ash",
+        consistency: { passed: true, dominant_hex: "#8C2F1B", max_palette_delta: 0.0215 }
+      },
+      {
+        shot_id: "BB_004",
+        scene_title: "Purgatory Corridor Pursuit",
+        flux_model: "flux-2-pro",
+        seed: 106,
+        duration_sec: 8.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "32mm anamorphic Steadicam match cut",
+        lighting_key: "high-contrast molten crimson underlight with ash smoke",
+        character_refs: ["runner_lead", "inferno_guardian"],
+        source_plate_path: null,
+        source_note: "1920x1088 multiple-of-16 FLUX.2 Pro keyframe with disable_pup=true.",
+        prompt: "Continuous Steadicam pursuit through collapsing baroque colonnade laced with glowing volcanic veins, sparks drifting past runner coat",
+        consistency: { passed: true, dominant_hex: "#862D1D", max_palette_delta: 0.0268 }
+      },
+      {
+        shot_id: "BB_005",
+        scene_title: "Climax Confrontation",
+        flux_model: "flux-3-video",
+        seed: 107,
+        duration_sec: 8.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "28mm dramatic low-angle arc dolly",
+        lighting_key: "high-contrast molten basalt underlight against zenith shaft",
+        character_refs: ["inferno_guardian", "runner_lead"],
+        source_plate_path: null,
+        source_note: "FLUX 3 Video i2v FHD climax hero shot.",
+        prompt: "Runner and inferno guardian facing each other across a glowing basalt chasm beneath a single overhead shaft of cold daylight breaking through volcanic ash",
+        consistency: { passed: true, dominant_hex: "#D97B29", max_palette_delta: 0.0310 }
+      },
+      {
+        shot_id: "BB_006",
+        scene_title: "Final Judgment Tableau & Title Plate",
+        flux_model: "flux-3-image-klein",
+        seed: 108,
+        duration_sec: 8.0,
+        resolution: "1920x1080",
+        fps: 24,
+        camera_rig: "50mm anamorphic locked tripod master",
+        lighting_key: "warm zenith backlight over cooling basalt dusk",
+        character_refs: ["runner_lead"],
+        source_plate_path: null,
+        source_note: "Quoted safe-zone typography check: \"THRESHOLD: HEAVEN OR HELL\".",
+        prompt: "Wide static cinema tableau of the fractured marble vault settling into calm ember dusk with crisp engraved title \"THRESHOLD: HEAVEN OR HELL\" centered in the safe zone",
+        consistency: { passed: true, dominant_hex: "#C57952", max_palette_delta: 0.0154 }
+      }
+    ]
+  },
   stortebeker: {
     project_title: "St\u00f6rtebeker: Equal Sharers",
     track: "rtl_stortebeker",
@@ -195,10 +350,16 @@ const PRODUCTIONS = {
 
 let activeTrackKey = "babelsberg";
 let selectedShotIdx = 0;
+let activeExportView = "json";
+let simState = { kleinDrafts: 300, kontextLocks: 170, proKeyframes: 124, hdVideoSec: 588, fhdVideoSec: 80 };
 
 // Written by `python -m src.cli eval` into web/eval-data.js. Never hand-edited.
 const EVAL = window.FLUXSPEC_EVAL || null;
-const EVAL_TRACK = { babelsberg: "studio_babelsberg", stortebeker: "rtl_stortebeker" };
+const EVAL_TRACK = {
+  babelsberg: "studio_babelsberg",
+  babelsberg_final: "studio_babelsberg",
+  stortebeker: "rtl_stortebeker"
+};
 
 function esc(value) {
   return String(value)
@@ -608,37 +769,447 @@ function populateDiffSelectors(prod) {
   renderPromptDiff(prod);
 }
 
+function hexToRgb(hex) {
+  const c = String(hex || "#000000").replace(/^#/, "");
+  return [
+    parseInt(c.slice(0, 2), 16) || 0,
+    parseInt(c.slice(2, 4), 16) || 0,
+    parseInt(c.slice(4, 6), 16) || 0
+  ];
+}
+
+function rgbToLab(rgb) {
+  const lin = (v) => {
+    const c = v / 255.0;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const r = lin(rgb[0]), g = lin(rgb[1]), b = lin(rgb[2]);
+  const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
+  const y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * b) / 1.0;
+  const z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883;
+  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+  const fx = f(x), fy = f(y), fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+function deltaE2000(lab1, lab2) {
+  const [l1, a1, b1] = lab1;
+  const [l2, a2, b2] = lab2;
+  const rad = (deg) => (deg * Math.PI) / 180;
+  const deg = (r) => (r * 180) / Math.PI;
+  const c1 = Math.hypot(a1, b1), c2 = Math.hypot(a2, b2);
+  const cBar = (c1 + c2) / 2;
+  const g = 0.5 * (1 - Math.sqrt(Math.pow(cBar, 7) / (Math.pow(cBar, 7) + Math.pow(25, 7))));
+  const a1p = (1 + g) * a1, a2p = (1 + g) * a2;
+  const c1p = Math.hypot(a1p, b1), c2p = Math.hypot(a2p, b2);
+  const h1p = c1p ? ((deg(Math.atan2(b1, a1p)) % 360) + 360) % 360 : 0;
+  const h2p = c2p ? ((deg(Math.atan2(b2, a2p)) % 360) + 360) % 360 : 0;
+  const dl = l2 - l1, dc = c2p - c1p;
+  let dh = 0;
+  if (c1p * c2p !== 0) {
+    if (Math.abs(h2p - h1p) <= 180) dh = h2p - h1p;
+    else if (h2p - h1p > 180) dh = h2p - h1p - 360;
+    else dh = h2p - h1p + 360;
+  }
+  const dH = 2 * Math.sqrt(c1p * c2p) * Math.sin(rad(dh / 2));
+  const lBar = (l1 + l2) / 2, cpBar = (c1p + c2p) / 2;
+  let hpBar = h1p + h2p;
+  if (c1p * c2p !== 0) {
+    if (Math.abs(h1p - h2p) <= 180) hpBar = (h1p + h2p) / 2;
+    else if (h1p + h2p < 360) hpBar = (h1p + h2p + 360) / 2;
+    else hpBar = (h1p + h2p - 360) / 2;
+  }
+  const t = 1 - 0.17 * Math.cos(rad(hpBar - 30)) + 0.24 * Math.cos(rad(2 * hpBar)) + 0.32 * Math.cos(rad(3 * hpBar + 6)) - 0.20 * Math.cos(rad(4 * hpBar - 63));
+  const dTheta = 30 * Math.exp(-Math.pow((hpBar - 275) / 25, 2));
+  const rc = 2 * Math.sqrt(Math.pow(cpBar, 7) / (Math.pow(cpBar, 7) + Math.pow(25, 7)));
+  const sl = 1 + (0.015 * Math.pow(lBar - 50, 2)) / Math.sqrt(20 + Math.pow(lBar - 50, 2));
+  const sc = 1 + 0.045 * cpBar;
+  const sh = 1 + 0.015 * cpBar * t;
+  const rt = -Math.sin(rad(2 * dTheta)) * rc;
+  const tl = dl / sl, tc = dc / sc, th = dH / sh;
+  return Math.sqrt(Math.max(0, tl * tl + tc * tc + th * th + rt * tc * th));
+}
+
+function classifyLightingRegister(lightingKey) {
+  const s = String(lightingKey || "").toLowerCase();
+  if (/(molten|infernal|ember|volcanic|crimson|fire)/.test(s)) return { id: "hell_molten", label: "HELL · MOLTEN", cls: "reg-hell" };
+  if (/(split|mirror|bifurcation|dual-lighting|purgatory)/.test(s)) return { id: "threshold_split", label: "THRESHOLD · SPLIT", cls: "reg-split" };
+  if (/(zenith|sunlit|heaven|baroque|cirrus|god-ray)/.test(s)) return { id: "heaven_zenith", label: "HEAVEN · ZENITH", cls: "reg-heaven" };
+  if (/(storm|moonlight|lantern|gale)/.test(s)) return { id: "storm_night", label: "STORM · LANTERN", cls: "reg-split" };
+  return { id: "overcast_day", label: "OVERCAST · PLATE", cls: "" };
+}
+
+function renderBudgetSimulator() {
+  const host = document.getElementById("budget-simulator");
+  if (!host) return;
+  // Exact integer micro-USD rates matching src/bfl_client.py (bfl.ai/pricing 2026-12-04)
+  const microTotal =
+    simState.kleinDrafts * 15000 +
+    simState.kontextLocks * 40000 +
+    simState.proKeyframes * 105000 +
+    simState.hdVideoSec * 150000 +
+    simState.fhdVideoSec * 240000;
+  const totalUsd = microTotal / 1000000;
+  const capUsd = 150.0;
+  const reserveUsd = capUsd - totalUsd;
+  const within = reserveUsd >= 0;
+
+  host.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+      <div class="detail-label">$150 Top-Up Spend Simulator (micro-USD)</div>
+      <span class="pill ${within ? "pill-green" : "pill-red"}">${within ? "WITHIN CAP" : "OVER CAP"}</span>
+    </div>
+    <div class="sim-row">
+      <span>FLUX.2 [klein] drafts ($0.015)</span><strong>${simState.kleinDrafts}</strong>
+      <input id="sim-klein" type="range" min="0" max="450" step="10" value="${simState.kleinDrafts}" />
+    </div>
+    <div class="sim-row">
+      <span>FLUX.1 Kontext locks ($0.040)</span><strong>${simState.kontextLocks}</strong>
+      <input id="sim-kontext" type="range" min="0" max="250" step="5" value="${simState.kontextLocks}" />
+    </div>
+    <div class="sim-row">
+      <span>FLUX.2 [pro] 1920x1088 ref ($0.105)</span><strong>${simState.proKeyframes}</strong>
+      <input id="sim-pro" type="range" min="0" max="200" step="4" value="${simState.proKeyframes}" />
+    </div>
+    <div class="sim-row">
+      <span>FLUX 3 Video HD seconds ($0.15/s)</span><strong>${simState.hdVideoSec}s</strong>
+      <input id="sim-hd" type="range" min="0" max="720" step="12" value="${simState.hdVideoSec}" />
+    </div>
+    <div class="sim-row">
+      <span>FLUX 3 Video FHD seconds ($0.24/s)</span><strong>${simState.fhdVideoSec}s</strong>
+      <input id="sim-fhd" type="range" min="0" max="160" step="8" value="${simState.fhdVideoSec}" />
+    </div>
+    <div class="budget-rows" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);">
+      <div><span>Simulated BFL spend</span><strong>${usd(totalUsd, 2)}</strong></div>
+      <div><span>QA retry reserve remaining</span><strong style="color:${within ? "var(--green)" : "var(--red)"};">${usd(reserveUsd, 2)}</strong></div>
+    </div>
+  `;
+
+  const bind = (id, key) => {
+    const el = document.getElementById(id);
+    if (el) el.oninput = (e) => { simState[key] = Number(e.target.value); renderBudgetSimulator(); };
+  };
+  bind("sim-klein", "kleinDrafts");
+  bind("sim-kontext", "kontextLocks");
+  bind("sim-pro", "proKeyframes");
+  bind("sim-hd", "hdVideoSec");
+  bind("sim-fhd", "fhdVideoSec");
+}
+
+function renderContinuityWorkbench(prod) {
+  const strip = document.getElementById("qc-filmstrip");
+  const selA = document.getElementById("qc-shot-a");
+  const selB = document.getElementById("qc-shot-b");
+  const panel = document.getElementById("qc-diff-panel");
+  const pill = document.getElementById("qc-verdict-pill");
+  if (!strip || !selA || !selB || !panel) return;
+
+  const opts = prod.shots.map((s, i) => `<option value="${i}">${esc(s.shot_id)} — ${esc(s.scene_title)}</option>`).join("");
+  const trackChanged = selA.dataset.track !== activeTrackKey;
+  if (trackChanged) {
+    selA.innerHTML = opts;
+    selB.innerHTML = opts;
+    selA.dataset.track = activeTrackKey;
+    selA.value = "0";
+    selB.value = String(Math.min(1, prod.shots.length - 1));
+  }
+  const idxA = Math.min(Number(selA.value || 0), prod.shots.length - 1);
+  const idxB = Math.min(Number(selB.value || Math.min(1, prod.shots.length - 1)), prod.shots.length - 1);
+
+  strip.innerHTML = prod.shots.map((s, idx) => {
+    const reg = classifyLightingRegister(s.lighting_key);
+    const primRef = s.character_refs[0];
+    const pal = prod.characters[primRef]?.anchor_hex_palette || [s.consistency.dominant_hex];
+    const cls = idx === idxA ? "pair-a" : (idx === idxB ? "pair-b" : "");
+    return `
+      <button type="button" class="film-tile ${cls}" data-qc-idx="${idx}">
+        <div class="film-swatch-bar">
+          <span style="background:${esc(pal[0])};" title="Anchor ${esc(pal[0])}"></span>
+          <span style="background:${esc(pal[1] || pal[0])};" title="Accent ${esc(pal[1] || pal[0])}"></span>
+          <span style="background:${esc(s.consistency.dominant_hex)};" title="Dominant ${esc(s.consistency.dominant_hex)}"></span>
+        </div>
+        <div class="shot-id">${esc(s.shot_id)} &bull; ${esc(s.flux_model)}</div>
+        <div style="font-size:12px;font-weight:600;margin-top:2px;">${esc(s.scene_title)}</div>
+        <span class="register-pill ${reg.cls}">${reg.label}</span>
+      </button>
+    `;
+  }).join("");
+
+  strip.querySelectorAll(".film-tile").forEach((btn) => {
+    btn.onclick = () => {
+      const clicked = Number(btn.getAttribute("data-qc-idx"));
+      selA.value = String(clicked);
+      selB.value = String(Math.min(clicked + 1, prod.shots.length - 1));
+      renderContinuityWorkbench(prod);
+    };
+  });
+  selA.onchange = () => renderContinuityWorkbench(prod);
+  selB.onchange = () => renderContinuityWorkbench(prod);
+
+  const sA = prod.shots[idxA];
+  const sB = prod.shots[idxB];
+  const rgbA = hexToRgb(sA.consistency.dominant_hex);
+  const rgbB = hexToRgb(sB.consistency.dominant_hex);
+  const labA = rgbToLab(rgbA);
+  const labB = rgbToLab(rgbB);
+  const cutDe = deltaE2000(labA, labB);
+  const lumaDelta = Math.abs(labB[0] - labA[0]);
+  const warmthA = (rgbA[0] - rgbA[2]) / 255.0;
+  const warmthB = (rgbB[0] - rgbB[2]) / 255.0;
+  const warmthDelta = warmthB - warmthA;
+
+  const primRefB = sB.character_refs[0];
+  const anchorHexesB = prod.characters[primRefB]?.anchor_hex_palette || [sB.consistency.dominant_hex];
+  const bestAnchorDeB = Math.min(...anchorHexesB.map((hx) => deltaE2000(rgbToLab(hexToRgb(hx)), labB)));
+
+  const regA = classifyLightingRegister(sA.lighting_key);
+  const regB = classifyLightingRegister(sB.lighting_key);
+  const intentionalShift = regA.id !== regB.id;
+  const sharedChars = sB.character_refs.filter((c) => sA.character_refs.includes(c));
+
+  let repairAction = "OK — No repair needed";
+  let verdictOk = true;
+  if (bestAnchorDeB > 5.0) {
+    repairAction = "ROUTE -> flux-kontext-pro (color regrade)";
+    verdictOk = false;
+  } else if (!intentionalShift && lumaDelta > 22.0) {
+    repairAction = "ROUTE -> flux-kontext-pro (exposure match)";
+    verdictOk = false;
+  }
+
+  if (pill) {
+    pill.className = "pill " + (verdictOk ? "pill-green" : "pill-red");
+    pill.textContent = verdictOk
+      ? (intentionalShift ? "INTENTIONAL REGISTER CUT · PASS" : "CONTINUITY LOCKED · PASS")
+      : "DRIFT · KONTEXT REPAIR";
+  }
+
+  panel.innerHTML = `
+    <div class="qc-grid">
+      <div class="qc-stat">
+        <div class="detail-label">${esc(sB.shot_id)} Anchor Palette dE2000</div>
+        <div class="qc-val" style="color:${bestAnchorDeB <= 5.0 ? "var(--green)" : "var(--red)"};">${bestAnchorDeB.toFixed(2)}</div>
+        <div class="muted">Threshold &le; 5.0 (Sharma 2005 CIEDE2000)</div>
+      </div>
+      <div class="qc-stat">
+        <div class="detail-label">Exposure Step (dL*) &amp; Warmth</div>
+        <div class="qc-val">${lumaDelta.toFixed(1)} L* <span class="muted">(${warmthDelta >= 0 ? "+" : ""}${warmthDelta.toFixed(2)} W)</span></div>
+        <div class="muted">${intentionalShift ? `${regA.label} -> ${regB.label} (intentional)` : `Same register: ${regB.label}`}</div>
+      </div>
+      <div class="qc-stat">
+        <div class="detail-label">Shared Character Anchors</div>
+        <div class="qc-val" style="font-size:14px;">${sharedChars.length ? esc(sharedChars.join(", ")) : "New character entry"}</div>
+        <div class="muted">Cut dE2000=${cutDe.toFixed(1)} · Seeds ${sA.seed} &rarr; ${sB.seed}</div>
+      </div>
+      <div class="qc-stat">
+        <div class="detail-label">Automated BFL Repair Router</div>
+        <div class="qc-val" style="font-size:14px;color:${verdictOk ? "var(--green)" : "var(--amber)"};">${esc(repairAction)}</div>
+        <div class="muted">Camera: ${esc(sB.camera_rig)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function formatSmpteTc(frameCount, fps, startHour) {
+  const total = Math.max(0, Math.round(frameCount)) + (startHour || 0) * 3600 * fps;
+  const ff = String(total % fps).padStart(2, "0");
+  const totalSec = Math.floor(total / fps);
+  const ss = String(totalSec % 60).padStart(2, "0");
+  const totalMin = Math.floor(totalSec / 60);
+  const mm = String(totalMin % 60).padStart(2, "0");
+  const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
+  return `${hh}:${mm}:${ss}:${ff}`;
+}
+
+function buildCmx3600Edl(prod) {
+  const fps = prod.target_fps || 24;
+  const title = prod.project_title.replace(/[^A-Za-z0-9 _-]+/g, "").trim().toUpperCase().slice(0, 64);
+  const lines = [`TITLE: ${title}`, "FCM: NON-DROP FRAME", ""];
+  let cursorFrames = 0;
+  prod.shots.forEach((s, i) => {
+    const durF = Math.max(1, Math.round(s.duration_sec * fps));
+    const ev = String(i + 1).padStart(3, "0");
+    const reel = s.shot_id.replace(/[^A-Za-z0-9_]+/g, "").toUpperCase().slice(0, 8).padEnd(8, " ");
+    const srcIn = formatSmpteTc(0, fps, 0);
+    const srcOut = formatSmpteTc(durF, fps, 0);
+    const recIn = formatSmpteTc(cursorFrames, fps, 1);
+    const recOut = formatSmpteTc(cursorFrames + durF, fps, 1);
+    const ext = s.flux_model === "flux-3-video" ? "mp4" : "png";
+    lines.push(`${ev}  ${reel} V     C        ${srcIn} ${srcOut} ${recIn} ${recOut}`);
+    lines.push(`* FROM CLIP NAME: ${s.shot_id}.${ext}`);
+    lines.push(`* COMMENT: SHOT=${s.shot_id} | MODEL=${s.flux_model} | SEED=${s.seed} | QC=${s.consistency.passed ? "PASS" : "DRIFT"}`);
+    const locColor = s.consistency.passed ? "GREEN " : "RED   ";
+    lines.push(`* LOC: ${recIn} ${locColor} ${s.scene_title} (${s.camera_rig})`);
+    lines.push("");
+    cursorFrames += durF;
+  });
+  return lines.join("\n");
+}
+
+function buildOtioTimeline(prod) {
+  const fps = Number(prod.target_fps || 24);
+  const totalFrames = prod.shots.reduce((acc, s) => acc + Math.max(1, Math.round(s.duration_sec * fps)), 0);
+  const clips = prod.shots.map((s) => {
+    const durF = Math.max(1, Math.round(s.duration_sec * fps));
+    const ext = s.flux_model === "flux-3-video" ? "mp4" : "png";
+    return {
+      OTIO_SCHEMA: "Clip.2",
+      name: `${s.shot_id} - ${s.scene_title}`,
+      source_range: {
+        OTIO_SCHEMA: "TimeRange.1",
+        start_time: { OTIO_SCHEMA: "RationalTime.1", rate: fps, value: 0.0 },
+        duration: { OTIO_SCHEMA: "RationalTime.1", rate: fps, value: durF }
+      },
+      media_references: {
+        DEFAULT_MEDIA: {
+          OTIO_SCHEMA: "ExternalReference.1",
+          name: `${s.shot_id}.${ext}`,
+          target_url: `frames/${s.shot_id}.${ext}`,
+          metadata: {}
+        }
+      },
+      active_media_reference_key: "DEFAULT_MEDIA",
+      metadata: {
+        fluxspec: {
+          shot_id: s.shot_id,
+          model: s.flux_model,
+          seed: s.seed,
+          resolution: s.resolution,
+          camera_rig: s.camera_rig,
+          lighting_key: s.lighting_key,
+          character_refs: s.character_refs,
+          continuity_status: s.consistency.passed ? "PASS" : "DRIFT"
+        }
+      }
+    };
+  });
+  return JSON.stringify({
+    OTIO_SCHEMA: "Timeline.1",
+    name: prod.project_title,
+    global_start_time: { OTIO_SCHEMA: "RationalTime.1", rate: fps, value: 3600 * fps },
+    tracks: {
+      OTIO_SCHEMA: "Stack.1",
+      name: "tracks",
+      children: [
+        { OTIO_SCHEMA: "Track.1", name: "V1 - FLUX Sequence", kind: "Video", children: clips, metadata: {} },
+        {
+          OTIO_SCHEMA: "Track.1",
+          name: "A1 - EBU R128 Master Bed",
+          kind: "Audio",
+          children: [
+            {
+              OTIO_SCHEMA: "Clip.2",
+              name: `Stereo Master Bed (${prod.target_lufs.toFixed(1)} LUFS)`,
+              source_range: {
+                OTIO_SCHEMA: "TimeRange.1",
+                start_time: { OTIO_SCHEMA: "RationalTime.1", rate: fps, value: 0.0 },
+                duration: { OTIO_SCHEMA: "RationalTime.1", rate: fps, value: totalFrames }
+              },
+              metadata: { ebu_r128_target_lufs: prod.target_lufs }
+            }
+          ],
+          metadata: {}
+        }
+      ],
+      metadata: {}
+    },
+    metadata: { fluxspec: { track: prod.track, target_fps: fps, shot_count: prod.shots.length, total_frames: totalFrames } }
+  }, null, 2);
+}
+
+function buildShotSheetCsv(prod) {
+  const fps = prod.target_fps || 24;
+  const cell = (v) => {
+    let s = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
+  const header = ["Event", "Shot ID", "Scene Title", "Start TC", "End TC", "Duration (s)", "Frames", "FLUX Model", "Seed", "Resolution", "Camera Rig", "Lighting Key", "Characters", "Continuity"];
+  const rows = [header.join(",")];
+  let cursorFrames = 0;
+  prod.shots.forEach((s, i) => {
+    const durF = Math.max(1, Math.round(s.duration_sec * fps));
+    const recIn = formatSmpteTc(cursorFrames, fps, 1);
+    const recOut = formatSmpteTc(cursorFrames + durF, fps, 1);
+    rows.push([
+      String(i + 1).padStart(3, "0"),
+      cell(s.shot_id),
+      cell(s.scene_title),
+      recIn,
+      recOut,
+      s.duration_sec.toFixed(2),
+      durF,
+      s.flux_model,
+      s.seed,
+      s.resolution,
+      cell(s.camera_rig),
+      cell(s.lighting_key),
+      cell(s.character_refs.join("; ")),
+      s.consistency.passed ? "PASS" : "DRIFT"
+    ].join(","));
+    cursorFrames += durF;
+  });
+  return rows.join("\n") + "\n";
+}
+
+function downloadBlob(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function renderManifest(prod) {
-  const jsonStr = JSON.stringify(prod, null, 2);
-  document.getElementById("json-viewer").textContent = jsonStr;
+  const exportsMap = {
+    json: { text: JSON.stringify(prod, null, 2), ext: "_shot_manifest.json", mime: "application/json" },
+    edl: { text: buildCmx3600Edl(prod), ext: ".edl", mime: "text/plain;charset=utf-8" },
+    otio: { text: buildOtioTimeline(prod), ext: ".otio", mime: "application/json" },
+    csv: { text: buildShotSheetCsv(prod), ext: "_shot_sheet.csv", mime: "text/csv;charset=utf-8" }
+  };
+  const active = exportsMap[activeExportView] || exportsMap.json;
+  document.getElementById("json-viewer").textContent = active.text;
+
+  ["json", "edl", "otio", "csv"].forEach((fmt) => {
+    const btn = document.getElementById(`btn-view-${fmt}`);
+    if (btn) {
+      btn.classList.toggle("primary", activeExportView === fmt);
+      btn.onclick = () => { activeExportView = fmt; renderManifest(prod); };
+    }
+  });
 
   document.getElementById("btn-copy-json").onclick = async () => {
-    await navigator.clipboard.writeText(jsonStr);
+    await navigator.clipboard.writeText(active.text);
     const btn = document.getElementById("btn-copy-json");
     btn.textContent = "Copied!";
-    setTimeout(() => { btn.textContent = "Copy JSON"; }, 1200);
+    setTimeout(() => { btn.textContent = "Copy"; }, 1200);
   };
 
-  document.getElementById("btn-download-json").onclick = () => {
-    const blob = new Blob([jsonStr], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${prod.track}_shot_manifest.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const slug = activeTrackKey === "babelsberg_final" ? "babelsberg_final_8shot" : prod.track;
+  document.getElementById("btn-download-json").onclick = () => downloadBlob(exportsMap.json.text, `${slug}${exportsMap.json.ext}`, exportsMap.json.mime);
+  const btnEdl = document.getElementById("btn-download-edl");
+  if (btnEdl) btnEdl.onclick = () => downloadBlob(exportsMap.edl.text, `${slug}${exportsMap.edl.ext}`, exportsMap.edl.mime);
+  const btnOtio = document.getElementById("btn-download-otio");
+  if (btnOtio) btnOtio.onclick = () => downloadBlob(exportsMap.otio.text, `${slug}${exportsMap.otio.ext}`, exportsMap.otio.mime);
+  const btnCsv = document.getElementById("btn-download-csv");
+  if (btnCsv) btnCsv.onclick = () => downloadBlob(exportsMap.csv.text, `${slug}${exportsMap.csv.ext}`, exportsMap.csv.mime);
 }
 
 function renderAll() {
   const prod = PRODUCTIONS[activeTrackKey];
   document.getElementById("btn-babelsberg").classList.toggle("active", activeTrackKey === "babelsberg");
+  const btnFinal = document.getElementById("btn-babelsberg-final");
+  if (btnFinal) btnFinal.classList.toggle("active", activeTrackKey === "babelsberg_final");
   document.getElementById("btn-stortebeker").classList.toggle("active", activeTrackKey === "stortebeker");
   renderModeBadge();
   renderSpecDiff();
   renderBudget();
+  renderBudgetSimulator();
   renderMetrics(prod);
   renderTimeline(prod);
+  renderContinuityWorkbench(prod);
   renderAnchorMatrix(prod);
   renderLufsPanel(prod);
   populateDiffSelectors(prod);
@@ -650,6 +1221,15 @@ document.getElementById("btn-babelsberg").addEventListener("click", () => {
   selectedShotIdx = 0;
   renderAll();
 });
+
+const btnFinalTab = document.getElementById("btn-babelsberg-final");
+if (btnFinalTab) {
+  btnFinalTab.addEventListener("click", () => {
+    activeTrackKey = "babelsberg_final";
+    selectedShotIdx = 0;
+    renderAll();
+  });
+}
 
 document.getElementById("btn-stortebeker").addEventListener("click", () => {
   activeTrackKey = "stortebeker";
