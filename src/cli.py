@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         frame_map: dict[str, Path] = {}
         for shot in sb.shots:
             hit = None
-            for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            for ext in (".png", ".jpg", ".jpeg", ".webp", ".mp4"):
                 cand = args.frames_dir / f"{shot.shot_id}{ext}"
                 if cand.is_file():
                     hit = cand

@@ -113,6 +113,7 @@ def _shot_editorial_rows(
                         anchor_hexes.append(u)
 
         cont = (continuity_by_shot or {}).get(shot.shot_id, {})
+        sig = cont.get("signal") if isinstance(cont.get("signal"), dict) else {}
         rows.append(
             {
                 "event_num": idx,
@@ -146,6 +147,7 @@ def _shot_editorial_rows(
                     else ("DRIFT" if cont.get("passed") is False else "PLANNED")
                 ),
                 "worst_anchor_de2000": cont.get("worst_anchor_de2000"),
+                "bt709_luma": sig.get("mean_luma"),
                 "continuity_score": cont.get("continuity_score"),
                 "repair_action": cont.get("repair_action", "ok"),
             }
@@ -302,6 +304,7 @@ def build_otio_timeline(
                         "spec_hash": row["spec_hash"],
                         "continuity_status": row["continuity_status"],
                         "worst_anchor_de2000": row["worst_anchor_de2000"],
+                        "bt709_luma": row["bt709_luma"],
                         "continuity_score": row["continuity_score"],
                         "repair_action": row["repair_action"],
                     }
@@ -413,7 +416,7 @@ def render_shot_sheet_csv(
         start_hour=start_hour,
     )
     buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
+    writer = csv.writer(buf, lineterminator="\r\n")
     writer.writerow(
         [
             "Event",
@@ -475,17 +478,15 @@ def export_shot_sheet_csv(
     continuity_by_shot: Optional[dict[str, dict[str, Any]]] = None,
     start_hour: int = 1,
 ) -> Path:
-    """Write a producer shot-sheet CSV file to disk."""
+    """Write an RFC-4180 producer shot-sheet CSV file (CRLF line endings) to disk."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        render_shot_sheet_csv(
-            storyboard,
-            artifact_paths=artifact_paths,
-            continuity_by_shot=continuity_by_shot,
-            start_hour=start_hour,
-        ),
-        encoding="utf-8",
+    csv_text = render_shot_sheet_csv(
+        storyboard,
+        artifact_paths=artifact_paths,
+        continuity_by_shot=continuity_by_shot,
+        start_hour=start_hour,
     )
+    out_path.write_bytes(csv_text.encode("utf-8"))
     return out_path
 
 

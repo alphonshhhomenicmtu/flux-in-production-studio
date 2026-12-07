@@ -40,9 +40,9 @@ DEFAULT_MIN_SUBJECT_SSIM = 0.55
 DEFAULT_MIN_HIST_SIM = 0.65
 
 _LIGHTING_REGISTERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("threshold_split", ("split", "mirror", "bifurcation", "dual-lighting", "purgatory", "threshold")),
     ("hell_molten", ("molten", "infernal", "ember", "volcanic", "lava", "hell", "crimson", "fire")),
     ("heaven_zenith", ("zenith", "sunlit", "heaven", "baroque", "cirrus", "golden", "god-ray", "cathedral")),
-    ("threshold_split", ("split", "mirror", "bifurcation", "dual-lighting", "purgatory", "threshold")),
     ("storm_night", ("storm", "moonlight", "lantern", "dusk", "night", "gale")),
     ("overcast_day", ("overcast", "first light", "daylight", "dawn", "cool")),
 )
@@ -200,6 +200,7 @@ class CutContinuityMetrics:
     subject_ssim: float
     color_hist_similarity: float
     luminance_delta_l: float
+    bt709_luma_delta: float
     warmth_delta: float
     mean_lab_de2000: float
     passed: bool
@@ -220,6 +221,7 @@ class CutContinuityMetrics:
             "subject_ssim": self.subject_ssim,
             "color_hist_similarity": self.color_hist_similarity,
             "luminance_delta_l": self.luminance_delta_l,
+            "bt709_luma_delta": self.bt709_luma_delta,
             "warmth_delta": self.warmth_delta,
             "mean_lab_de2000": self.mean_lab_de2000,
             "passed": self.passed,
@@ -249,6 +251,7 @@ def compare_shot_pair(
     subject_ssim = round(structural_ssim(_center_crop_grid(grid_a), _center_crop_grid(grid_b), win_size=5), 4)
     hist_sim = bhattacharyya_histogram_similarity(sig_a.histogram, sig_b.histogram)
     luma_delta = round(abs(sig_b.mean_lab[0] - sig_a.mean_lab[0]), 3)
+    bt709_delta = round(sig_b.mean_luma - sig_a.mean_luma, 4)
     warmth_delta = round(sig_b.warmth_index - sig_a.warmth_index, 4)
     lab_de = round(delta_e2000(sig_a.mean_lab, sig_b.mean_lab), 3)
 
@@ -288,6 +291,7 @@ def compare_shot_pair(
         subject_ssim=subject_ssim,
         color_hist_similarity=hist_sim,
         luminance_delta_l=luma_delta,
+        bt709_luma_delta=bt709_delta,
         warmth_delta=warmth_delta,
         mean_lab_de2000=lab_de,
         passed=len(warnings) == 0,
