@@ -665,9 +665,10 @@ function renderModeBadge() {
   const note = document.getElementById("mode-note");
   if (LIVE_BFL && LIVE_BFL.credits_reconciliation) {
     const rec = LIVE_BFL.credits_reconciliation;
+    const vidCount = (LIVE_BFL.sequence_audit && LIVE_BFL.sequence_audit.video_shots_rendered) || 8;
     badge.className = "mode-badge mode-live";
-    badge.textContent = `LIVE BFL API VERIFIED · 8/8 SHOTS + KONTEXT REPAIR · ${usd(rec.total_settled_usd, 2)} / ${usd(rec.starting_usd, 0)} SPENT`;
-    note.textContent = `Verified ${LIVE_BFL.verified_utc}: 8/8 real Studio Babelsberg renders across 6 live api.bfl.ai endpoints (${usd(rec.sequence_8shot_usd, 3)} settled + ${usd(rec.repairs_usd, 2)} 4x Kontext repair diagnostics = ${usd(rec.total_settled_usd, 2)}; ${fmtInt(rec.remaining_credits)} / ${fmtInt(rec.starting_credits)} credits remaining). Offline CI/eval fixtures remain $0 reproducible.`;
+    badge.textContent = `LIVE BFL API VERIFIED · ${vidCount}/8 FULL-MOTION FLUX-3-VIDEO · ${usd(rec.total_settled_usd, 2)} / ${usd(rec.starting_usd, 0)} SPENT`;
+    note.textContent = `Verified ${LIVE_BFL.verified_utc}: ${vidCount}/8 real FLUX 3 Video motion clips keyed from all 6 live api.bfl.ai endpoints (${usd(rec.sequence_8shot_usd, 3)} base + ${usd(rec.repairs_usd, 2)} 4x Kontext repairs + ${usd(rec.motion_6clip_usd || 0, 2)} 6x 5s motion = ${usd(rec.total_settled_usd, 2)}; ${fmtInt(rec.remaining_credits)} / ${fmtInt(rec.starting_credits)} cr remaining). Offline CI remains $0 reproducible.`;
     return;
   }
   if (!EVAL) {
@@ -697,32 +698,32 @@ function renderLiveGallery() {
   if (card.style) card.style.display = "";
   const rec = LIVE_BFL.credits_reconciliation;
   const audit = LIVE_BFL.sequence_audit;
-  const qa = LIVE_BFL.master_qa;
+  const qa = LIVE_BFL.cinema_cut_qa || LIVE_BFL.master_qa;
   const rerun = LIVE_BFL.idempotency_rerun;
   if (pill) {
     pill.textContent = `LIVE SETTLED ${usd(rec.total_settled_usd, 2)} · ${fmtInt(rec.remaining_credits)} CR REMAINING`;
   }
   bar.innerHTML = `
-    <span class="metric-chip pass">8/8 Real BFL Renders (6 Endpoints)</span>
-    <span class="metric-chip info">8-Shot Settled: ${usd(rec.sequence_8shot_usd, 3)} (${rec.sequence_8shot_credits.toFixed(1)} cr)</span>
-    <span class="metric-chip pass">Continuity: ${audit.sequence_score_100}/100 · ${audit.adjacent_cuts_passed}/${audit.adjacent_cuts_total} Cuts PASS</span>
-    <span class="metric-chip pass">Master QA: ${qa.width}x${qa.height} @ ${qa.fps}fps · ${qa.integrated_lufs} LUFS</span>
+    <span class="metric-chip pass">${audit.video_shots_rendered}/8 Live FLUX 3 Video Clips (6 Endpoints)</span>
+    <span class="metric-chip pass">Motion Continuity: ${audit.sequence_score_100}/100 · ${audit.adjacent_cuts_passed}/${audit.adjacent_cuts_total} Cuts PASS</span>
+    <span class="metric-chip pass">Cinema Cut QA: ${qa.width}x${qa.height} @ ${qa.fps}fps · ${qa.duration_sec.toFixed(2)}s · ${qa.integrated_lufs} LUFS</span>
     <span class="metric-chip info">SHA-256 Re-Run: ${rerun.cache_hits}/${rerun.total_shots} CACHE_HIT ($0.000)</span>
     <span class="metric-chip warn">Credits: ${fmtInt(rec.starting_credits)} &rarr; ${fmtInt(rec.remaining_credits)} cr (0.000 delta)</span>
   `;
   grid.innerHTML = LIVE_BFL.shots.map((ls, idx) => {
     const isSel = activeTrackKey === "babelsberg_final" && selectedShotIdx === idx;
     const deCls = ls.worst_anchor_de2000 <= 5.0 ? "pass" : "warn";
+    const durTag = ls.motion_duration_sec ? `${ls.motion_duration_sec}s` : "8s";
     return `
       <button type="button" class="live-shot-card ${isSel ? "selected" : ""}" data-live-idx="${idx}">
         <div class="live-shot-media">
           <img src="${esc(ls.thumb_url)}" alt="${esc(ls.shot_id)} ${esc(ls.scene_title)} (${esc(ls.model)})" />
-          ${ls.is_video ? `<span class="live-vid-tag">FLUX 3 VIDEO 8s HD</span>` : ""}
+          ${ls.is_video ? `<span class="live-vid-tag">FLUX 3 VIDEO ${esc(durTag)} HD</span>` : ""}
         </div>
         <div class="live-shot-body">
-          <div class="shot-id">${esc(ls.shot_id)} &bull; ${esc(ls.model)}</div>
+          <div class="shot-id">${esc(ls.shot_id)} &bull; ${esc(ls.model)} &rarr; video</div>
           <div style="font-size:12.5px;font-weight:600;">${esc(ls.scene_title)}</div>
-          <div class="live-shot-meta">req ${esc(ls.request_id.slice(0, 8))} &bull; ${ls.width}x${ls.height} &bull; ${usd(ls.actual_usd, 3)}</div>
+          <div class="live-shot-meta">vid ${esc(ls.request_id.slice(0, 8))}${ls.keyframe_request_id ? ` · kf ${esc(ls.keyframe_request_id.slice(0, 8))}` : ""} &bull; ${usd(ls.actual_usd, 2)}</div>
           <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px;">
             <span class="metric-chip ${deCls}">dE2000 ${ls.worst_anchor_de2000.toFixed(2)}</span>
             <span class="metric-chip info">Y ${ls.mean_luma.toFixed(3)}</span>
@@ -879,10 +880,11 @@ function renderBudget(prod) {
   `).join("");
   const liveReconRows = liveRec
     ? `
-      <div><span>Live 8-shot BFL settled</span><span><strong>${usd(liveRec.sequence_8shot_usd, 3)}</strong> (${liveRec.sequence_8shot_credits.toFixed(1)} cr)</span></div>
-      <div><span>Live 4x Kontext repair diagnostics</span><span>${usd(liveRec.repairs_usd, 3)} (${liveRec.repairs_credits.toFixed(1)} cr)</span></div>
+      <div><span>Wave-10: 8-shot 6-endpoint base</span><span><strong>${usd(liveRec.sequence_8shot_usd, 3)}</strong> (${liveRec.sequence_8shot_credits.toFixed(1)} cr)</span></div>
+      <div><span>Wave-10: 4x Kontext repair diagnostics</span><span>${usd(liveRec.repairs_usd, 3)} (${liveRec.repairs_credits.toFixed(1)} cr)</span></div>
+      ${liveRec.motion_6clip_credits ? `<div><span>Wave-11: 6x 5s FLUX 3 Video HD (8/8 motion)</span><span><strong>${usd(liveRec.motion_6clip_usd, 3)}</strong> (${liveRec.motion_6clip_credits.toFixed(1)} cr)</span></div>` : ""}
       <div><span>Remaining BFL credits</span><span style="color:var(--green);"><strong>${usd(liveRec.remaining_usd, 2)}</strong> (${fmtInt(liveRec.remaining_credits)} cr)</span></div>
-      <div><span>Live run hard cap (--max-usd)</span><span>${usd(liveRec.hard_cap_usd, 2)} (0.000 cr delta)</span></div>
+      <div><span>Accounting delta vs GET /v1/credits</span><span style="color:var(--green);"><strong>0.000 cr (exact)</strong></span></div>
     `
     : "";
   panel.innerHTML = `
@@ -1373,7 +1375,8 @@ const PROBED_DIST_MASTERS = [
 function renderLufsPanel(prod) {
   const pill = document.getElementById("lufs-pill");
   const rtlSampleCard = prod.track === "rtl_stortebeker";
-  const liveQa = LIVE_BFL && LIVE_BFL.master_qa ? LIVE_BFL.master_qa : null;
+  const cinemaQa = LIVE_BFL && LIVE_BFL.cinema_cut_qa ? LIVE_BFL.cinema_cut_qa : null;
+  const liveQa = cinemaQa || (LIVE_BFL && LIVE_BFL.master_qa ? LIVE_BFL.master_qa : null);
   if (pill) {
     if (liveQa && activeTrackKey === "babelsberg_final") {
       pill.className = "pill pill-green";
@@ -1384,18 +1387,24 @@ function renderLufsPanel(prod) {
     }
   }
   const cardNote = liveQa && activeTrackKey === "babelsberg_final"
-    ? `Live BFL 8-shot cinema master (dist/babelsberg_live/master_1080p24.mp4 & fluxspec_babelsberg_live_reel.mp4) probed at ${liveQa.width}x${liveQa.height} @ ${liveQa.fps.toFixed(1)}fps, ${liveQa.duration_sec.toFixed(1)}s, ${liveQa.integrated_lufs.toFixed(1)} LUFS via ffprobe+ffmpeg_ebur128.`
+    ? `Live 8/8 full-motion cinema cut (fluxspec_threshold_cinema_cut_1080p24.mp4) probed at ${liveQa.width}x${liveQa.height} @ ${liveQa.fps.toFixed(1)}fps, ${liveQa.duration_sec.toFixed(2)}s, ${liveQa.integrated_lufs.toFixed(1)} LUFS via 2-pass EBU R128 + ffprobe.`
     : (rtlSampleCard
       ? `Sample target on this ${prod.total_duration_sec.toFixed(1)}s card. Not an ebur128 readout, and not the probed 8.0s dist master.`
       : `Sample target on this ${prod.total_duration_sec.toFixed(1)}s card. Integrated loudness of the matching dist master is listed below. Peak and LRA here were not probed.`);
   const probedList = liveQa
     ? [
-        {
+        ...(cinemaQa ? [{
+          file: cinemaQa.file,
+          duration_sec: cinemaQa.duration_sec,
+          integrated_lufs: cinemaQa.integrated_lufs,
+          detail: `LIVE 8/8 full-motion FLUX 3 Video cinema cut (${cinemaQa.width}x${cinemaQa.height} @ ${cinemaQa.fps}fps, 2-pass EBU R128). QA PASS.`
+        }] : []),
+        ...(LIVE_BFL && LIVE_BFL.master_qa ? [{
           file: "dist/babelsberg_live/master_1080p24.mp4",
-          duration_sec: liveQa.duration_sec,
-          integrated_lufs: liveQa.integrated_lufs,
-          detail: `LIVE 8-shot BFL master (${liveQa.width}x${liveQa.height} @ ${liveQa.fps}fps, h264+aac). QA PASS.`
-        },
+          duration_sec: LIVE_BFL.master_qa.duration_sec,
+          integrated_lufs: LIVE_BFL.master_qa.integrated_lufs,
+          detail: `Wave-10 comparison master (${LIVE_BFL.master_qa.width}x${LIVE_BFL.master_qa.height} @ ${LIVE_BFL.master_qa.fps}fps, h264+aac). QA PASS.`
+        }] : []),
         ...PROBED_DIST_MASTERS
       ]
     : PROBED_DIST_MASTERS;

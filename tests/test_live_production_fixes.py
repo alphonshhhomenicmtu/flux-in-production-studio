@@ -251,12 +251,16 @@ def test_web_live_bfl_proof_bundle_secret_free_and_all_thumbnails_valid() -> Non
     data = json.loads(proc.stdout)
     rec = data["credits_reconciliation"]
     assert rec["starting_credits"] == 15000.0
-    assert rec["total_settled_credits"] == 280.0
-    assert rec["remaining_credits"] == 14720.0
+    assert rec["total_settled_credits"] == 730.0
+    assert rec["remaining_credits"] == 14270.0
     assert rec["starting_credits"] - rec["total_settled_credits"] == rec["remaining_credits"]
     assert rec["total_settled_usd"] <= rec["hard_cap_usd"]
 
     assert len(data["shots"]) == 8
+    assert data["sequence_audit"]["video_shots_rendered"] == 8
+    assert data["sequence_audit"]["sequence_score_100"] == 96.5
+    assert data["cinema_cut_qa"]["passed"] is True
+    assert data["cinema_cut_qa"]["fps"] == 24.0
     assert data["idempotency_rerun"]["cache_hits"] == 8
     assert data["idempotency_rerun"]["submits_attempted"] == 0
     assert data["primary_repair"]["passed_after"] is True
@@ -277,6 +281,10 @@ def test_web_live_bfl_proof_bundle_secret_free_and_all_thumbnails_valid() -> Non
 
     sheet_path = ROOT / "web" / "babelsberg-continuity-contact-sheet.png"
     assert image_dimensions(sheet_path) == (1920, 1080)
+
+    poster_path = ROOT / "web" / "threshold-poster-1080p.png"
+    assert poster_path.is_file()
+    assert image_dimensions(poster_path) == (1920, 1080)
 
     docs_pdf = ROOT / "docs" / "flux-production-deck.pdf"
     web_pdf = ROOT / "web" / "flux-production-deck.pdf"
@@ -342,17 +350,17 @@ const sandbox = {
 sandbox.window = sandbox;
 vm.runInNewContext(evalData + "\n" + liveProof + "\n" + appCode, sandbox);
 
-if (!elements["mode-badge"].textContent.includes("LIVE BFL API VERIFIED")) {
-  throw new Error("Mode badge did not switch to LIVE BFL API VERIFIED: " + elements["mode-badge"].textContent);
+if (!elements["mode-badge"].textContent.includes("LIVE BFL API VERIFIED") || !elements["mode-badge"].textContent.includes("8/8 FULL-MOTION")) {
+  throw new Error("Mode badge did not switch to 8/8 FULL-MOTION LIVE BFL API VERIFIED: " + elements["mode-badge"].textContent);
 }
-if (!elements["live-gallery-grid"].innerHTML.includes("f1e0afc2") || !elements["live-gallery-grid"].innerHTML.includes("23776a5d")) {
-  throw new Error("Live gallery missing real BFL request IDs");
+if (!elements["live-gallery-grid"].innerHTML.includes("6bbaa07f") || !elements["live-gallery-grid"].innerHTML.includes("e4640099")) {
+  throw new Error("Live gallery missing real 8/8 FLUX 3 Video request IDs");
 }
 if (!elements["reliability-before-after"].innerHTML.includes("BB_001_repair_after.jpg") || !elements["reliability-before-after"].innerHTML.includes("3.51")) {
   throw new Error("Reliability Before/After panel missing real BB_001 Kontext repair proof");
 }
-if (!elements["lufs-pill"].textContent.includes("LIVE 58.0s -14.4 LUFS PASS")) {
-  throw new Error("LUFS pill did not show live probed master: " + elements["lufs-pill"].textContent);
+if (!elements["lufs-pill"].textContent.includes("LIVE 47.8s -13.9 LUFS PASS")) {
+  throw new Error("LUFS pill did not show live 8/8 cinema cut master: " + elements["lufs-pill"].textContent);
 }
 console.log("WEB_LIVE_BFL_MODE_OK");
 """
@@ -371,3 +379,25 @@ console.log("WEB_LIVE_BFL_MODE_OK");
     )
     assert proc.returncode == 0, f"Live web VM test failed: {proc.stderr}\n{proc.stdout}"
     assert "WEB_LIVE_BFL_MODE_OK" in proc.stdout
+
+
+def test_cp3_final_submission_pack_has_all_17_fields_de_ai_and_zero_internal_ids() -> None:
+    """Verify CP3_FINAL_SUBMISSION_READY_DEC10.md maps all 17 Encode CP3 fields cleanly."""
+    cp3_path = ROOT / "CP3_FINAL_SUBMISSION_READY_DEC10.md"
+    text = cp3_path.read_text(encoding="utf-8")
+    assert "\u2014" not in text and "\u2013" not in text
+    for forbidden in ("ENC-002", "agent-earn", "t21", "revolutionary", "game-changer", "seamless", "delve"):
+        assert forbidden.lower() not in text.lower(), f"Forbidden token {forbidden} in CP3 pack"
+    for idx in range(1, 18):
+        assert f"### Field {idx}:" in text, f"Missing Field {idx} in CP3 pack"
+    for req_token in (
+        "threshold-poster-1080p.png",
+        "fluxspec_threshold_cinema_cut_1080p24.mp4",
+        "14,270.0",
+        "6bbaa07f",
+        "e4640099",
+        "96.5/100",
+        "-13.9 LUFS",
+    ):
+        assert req_token in text, f"Missing live proof token {req_token} in CP3 pack"
+

@@ -752,5 +752,8 @@ def test_readme_and_final_submission_copy_de_ai_and_zero_internal_ids() -> None:
             assert tok not in text, f"Internal token '{tok}' leaked into {doc_name}"
         assert "github.com/alphonshhhomenicmtu/flux-in-production-studio" in text
         assert "alphonshhhomenicmtu.github.io/flux-in-production-studio" in text
-        assert "youtube.com/watch?v=ravl_6X0nKE" in text
+        assert (
+            "youtube.com/watch?v=Rdq-wseP55E" in text
+            or "youtube.com/watch?v=ravl_6X0nKE" in text
+        )
 

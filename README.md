@@ -2,12 +2,13 @@
 
 Production orchestration pipeline, quantitative visual continuity auditor, and interactive browser QC workbench built for **Encode Club x Black Forest Labs: FLUX: In Production** (Studio Babelsberg track, Final Cut deadline: Dec 11, 2026).
 
-**Live Black Forest Labs API Production Proof (Verified 2026-12-09):** All **8/8 shots** of the Studio Babelsberg `"Threshold: Heaven or Hell"` Final Cut (`58.0s` / `1,392` frames @ `24fps`, including **2 live 8-second HD `flux-3-video` clips**) have been rendered live across **all 6 `api.bfl.ai` endpoints** (`$2.640` actual settled / `264.0` credits vs. `$2.691` conservative ledger cap estimate), audited at pixel level (`95.5/100` sequence score, `7/7` adjacent cuts PASS), surgically repaired via live `flux-kontext-pro` (`BB_001` CIEDE2000 dropped `6.873 -> 3.506` PASS, Subject SSIM `0.630`, `$0.040` = `98.5%` spend saved), verified via an **8/8 SHA-256 idempotency re-run** (`0` HTTP POSTs, `$0.000` extra spend), and broadcast-mastered at `1920x1080 @ 24.0fps` (`-14.4 LUFS` EBU R128 PASS). Total live spend across the full 8-shot render + 4 Kontext repair diagnostics reconciled to `0.000` credits (`15,000.0 -> 14,720.0` credits remaining, `$2.800` total spent out of the `$150.00` WIP credit pool).
+**Live Black Forest Labs API Production Proof (Verified 2026-12-09: 8/8 Full-Motion Cinema Cut):** All **8/8 shots** of the Studio Babelsberg `"Threshold: Heaven or Hell"` Final Cut were keyed across **all 6 live `api.bfl.ai` endpoints**, surgically repaired via live `flux-kontext-pro` (`BB_001` CIEDE2000 `6.873 -> 3.506` PASS, Subject SSIM `0.630`, `98.5%` spend saved), **animated into 8/8 real live `flux-3-video` HD motion clips** (`6x 5s + 2x 8s` `24fps` H.264+AAC with native FLUX foley, **`96.5/100` motion continuity**, **`7/7` adjacent cuts PASS**), verified via an **8/8 SHA-256 idempotency re-run** (`0` HTTP POSTs, `$0.000` extra spend), and broadcast-mastered into a **`47.75s` `1920x1080 @ 24.0fps` theatrical cinema cut (`-13.9 LUFS` 2-pass linear EBU R128 PASS)** alongside our `58.0s` comparison master (`-14.4 LUFS` PASS). Total live spend across all stages reconciled to exact `0.000` credits (`15,000.0 -> 14,270.0` credits remaining, `$7.300` total spent out of the `$150.00` WIP credit pool).
 
-- **Live QC Workbench (GitHub Pages, LIVE BFL API VERIFIED):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/
-- **Live BFL 8-Shot Continuity Contact Sheet (1920x1080 PNG):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/babelsberg-continuity-contact-sheet.png (`web/babelsberg-continuity-contact-sheet.png`)
+- **Live QC Workbench (GitHub Pages, 8/8 LIVE MOTION VERIFIED):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/
+- **Official 1920x1080 Theatrical Poster Frame (PNG):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/threshold-poster-1080p.png (`web/threshold-poster-1080p.png`)
+- **Live 8/8 Motion Continuity Contact Sheet (1920x1080 PNG):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/babelsberg-continuity-contact-sheet.png (`web/babelsberg-continuity-contact-sheet.png`)
 - **8-Slide Production & Live Proof Pitch Deck (PDF):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/flux-production-deck.pdf (`docs/flux-production-deck.pdf`)
-- **1080p/24fps Pipeline Assembly Reel (YouTube):** https://www.youtube.com/watch?v=Rdq-wseP55E
+- **1080p/24fps Live Assembly Reel (YouTube):** https://www.youtube.com/watch?v=Rdq-wseP55E (earlier pipeline assembly archive: https://www.youtube.com/watch?v=ravl_6X0nKE)
 - **GitHub Repository:** https://github.com/alphonshhhomenicmtu/flux-in-production-studio
 - **License:** Apache-2.0 ([LICENSE](./LICENSE))
 
@@ -15,24 +16,24 @@ Production orchestration pipeline, quantitative visual continuity auditor, and i
 
 ## Live Black Forest Labs Production Receipts (2026-12-09)
 
-Executed live via `scripts/run_bfl_production.py --storyboard examples/babelsberg_final_8shot.json --out dist/babelsberg_live --live --check-credits --max-usd 35.0 --session-max-usd 35.0 --render`:
+Executed live via `scripts/run_bfl_production.py` (`--max-usd 35.0`) followed by 6x `5s` HD `flux-3-video` (`i2v` + audio) motion animations (`--max-usd 12.0`, 2 concurrent threads sharing one `RLock` `CreditCapLedger`), upgrading the full sequence to **8/8 live motion**:
 
-| Shot | BFL Endpoint | Request ID (prefix) | Native Output | Latency | Settled USD (Credits) | Real Dominant Hex & BT.709 Y | Real Anchor dE2000 | Continuity Score |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `BB_001` | `flux-kontext-pro` | `f1e0afc2` | `1392x752` PNG | `11.8s` | `$0.040` (`4.0 cr`) | `#404240` (`Y=0.258`) | `6.87 -> 3.51*` | `94.4 -> 95.8*` |
-| `BB_002A` | `flux-2-klein-9b` | `b2c6c3d8` | `1920x1088` PNG | `17.5s` | `$0.019` (`1.9 cr`) | `#6A6A67` (`Y=0.414`) | `5.73` | `97.8` |
-| `BB_002B` | `flux-3-image` | `53d50965` | `1920x1080` PNG | `48.5s` | `$0.070` (`7.0 cr`) | `#675F55` (`Y=0.378`) | `7.32` | `93.0` |
-| `BB_003A` | `flux-kontext-pro` | `2f39015e` | `1392x752` PNG | `32.3s` | `$0.040` (`4.0 cr`) | `#5E412E` (`Y=0.272`) | `6.87` | `94.4` |
-| `BB_003B` | `flux-3-video` (`i2v` 8s) | `d37baa92` | `1280x704` MP4 | `112.3s` | `$1.200` (`120.0 cr`) | `#5D3F2D` (`Y=0.268`) | `5.73` | `97.8` |
-| `BB_004` | `flux-2-pro` (`disable_pup`) | `33ebc27a` | `1920x1088` PNG | `25.8s` | `$0.060` (`6.0 cr`) | `#5E311F` (`Y=0.225`) | `4.36 PASS` | `94.8` |
-| `BB_005` | `flux-3-video` (`i2v` 8s) | `4255266e` | `1280x704` MP4 | `128.5s` | `$1.200` (`120.0 cr`) | `#5D3F2D` (`Y=0.268`) | `5.73` | `97.8` |
-| `BB_006` | `flux-3-image-klein` | `23776a5d` | `1920x1080` PNG | `21.0s` | `$0.011` (`1.1 cr`) | `#3E3A36` (`Y=0.229`) | `6.91` | `94.3` |
+| Shot | Keyframe Model (`req`) | Live Motion Clip (`flux-3-video` `req`) | Motion Output / Dur | Motion Settled | Motion Hex & BT.709 Y | Motion `dE2000` | Continuity Score |
+| --- | --- | --- | --- | ---: | --- | --- | ---: |
+| `BB_001` | `flux-kontext-pro` (`f1e0afc2` + repair `7916d88d`) | `6bbaa07f` (`seed 201`) | `1280x704` `5.0s` MP4 | `$0.750` | `#525857` (`Y=0.341`) | `3.13 PASS` | `96.2` |
+| `BB_002A` | `flux-2-klein-9b` (`b2c6c3d8`) | `95229e37` (`seed 202`) | `1280x704` `5.0s` MP4 | `$0.750` | `#696867` (`Y=0.409`) | `6.40` | `95.8` |
+| `BB_002B` | `flux-3-image` (`53d50965`) | `a33d5975` (`seed 203`) | `1280x704` `5.0s` MP4 | `$0.750` | `#665E54` (`Y=0.371`) | `7.84` | `91.5` |
+| `BB_003A` | `flux-kontext-pro` (`2f39015e` + repair `10aeb6fc`) | `b17545ea` (`seed 214`) | `1280x704` `5.0s` MP4 | `$0.750` | `#675240` (`Y=0.333`) | `5.33` | `99.0` |
+| `BB_003B` | `flux-3-video` chained from `BB_003A` | `d37baa92` (`seed 105`) | `1280x704` `8.0s` MP4 | `$1.200` | `#5D3F2D` (`Y=0.268`) | `5.73` | `97.8` |
+| `BB_004` | `flux-2-pro` (`33ebc27a`, `dE 4.36 PASS`) | `e5e5bbaf` (`seed 216`) | `1280x704` `5.0s` MP4 | `$0.750` | `#633321` (`Y=0.235`) | `4.26 PASS` | `94.9` |
+| `BB_005` | `flux-3-video` chained from `BB_003A` | `4255266e` (`seed 107`) | `1280x704` `8.0s` MP4 | `$1.200` | `#5D3F2D` (`Y=0.268`) | `5.73` | `97.8` |
+| `BB_006` | `flux-3-image-klein` (`23776a5d`, safe title) | `e4640099` (`seed 208`) | `1280x704` `5.0s` MP4 | `$0.750` | `#3D3937` (`Y=0.226`) | `5.34` | `99.0` |
 
-`*` **Live Surgical `flux-kontext-pro` Repair Proof (`BB_001_REPAIR`, `req 7916d88d`, `$0.040`, `23.8s`):** Regrading only `BB_001` flipped `runner_lead` (`#2B2D38`) CIEDE2000 from **`6.873` (FAIL) to `3.506` (PASS, `-3.367` improvement)** while preserving structure (`Subject SSIM 0.630`, `Full SSIM 0.601`, `Bhattacharyya Hist Sim 0.927`, `BT.709 dY +0.085`), saving **`98.5%`** compared with a full 8-shot re-render (`$0.040` vs. `$2.691`). Across three additional diagnostic Kontext passes (`$0.120` total), `BB_003A` (`req 10aeb6fc`) dropped `runner_lead` `dE2000` `6.87 -> 2.70` PASS (`+4.5` score to `98.9`, `Subject SSIM 0.709`) while flagging a dual-character trade-off (`inferno_guardian` `5.36`), `BB_002B` (`req 4ef4f925`) improved `7.32 -> 7.07` (`+0.8` score), and `BB_002A` (`req c7d89ff6`) over-darkened (`dL* = 26.7 > 22.0`) and was **automatically rejected by our quantitative continuity gate**.
+**Live Surgical `flux-kontext-pro` Repair Proof (`BB_001_REPAIR`, `req 7916d88d`, `$0.040`, `23.8s`):** Regrading only `BB_001` flipped `runner_lead` (`#2B2D38`) CIEDE2000 from **`6.873` (FAIL) to `3.506` (PASS, `-3.367` improvement)** while preserving structure (`Subject SSIM 0.630`, `Full SSIM 0.601`, `Bhattacharyya Hist Sim 0.927`, `BT.709 dY +0.085`), saving **`98.5%`** compared with a full 8-shot re-render (`$0.040` vs. `$2.691`), and its downstream live motion clip `BB_001_VID` locked at **`dE2000 = 3.13` PASS**. Across three additional diagnostic Kontext passes (`$0.120` total), `BB_003A` (`req 10aeb6fc`) dropped `runner_lead` `dE2000` `6.87 -> 2.70` PASS (`+4.5` score to `98.9`, `Subject SSIM 0.709`), `BB_002B` (`req 4ef4f925`) improved `7.32 -> 7.07` (`+0.8` score), and `BB_002A` (`req c7d89ff6`) over-darkened (`dL* = 26.7 > 22.0`) and was **automatically rejected by our quantitative continuity gate**.
 
-- **Exact Live Credit Reconciliation (`GET /v1/credits`):** `15,000.0 cr` (`$150.000`) start - `264.0 cr` (`$2.640`) 8-shot cut - `16.0 cr` (`$0.160`) 4x Kontext repair diagnostics - `0.0 cr` (`$0.000`) 8/8 SHA-256 re-run = **`14,720.0 cr` (`$147.200`) remaining (`0.000 cr` delta)**.
+- **Exact Live Credit Reconciliation (`GET /v1/credits`):** `15,000.0 cr` (`$150.000`) start - `264.0 cr` (`$2.640`) 6-endpoint base pass - `16.0 cr` (`$0.160`) 4x Kontext repair diagnostics - `450.0 cr` (`$4.500`) 6x `5s` HD `flux-3-video` animations - `0.0 cr` (`$0.000`) 8/8 SHA-256 re-run & 2 pre-crop moderated retries = **`14,270.0 cr` (`$142.700`) remaining (`0.000 cr` delta)**.
 - **Real Production SHA-256 Idempotency Proof:** Resuming mid-sequence after fixing MP4 video probing served shots 1 to 5 from verified SHA-256 cache (`$1.375` saved), and a full post-render re-run (`dist/babelsberg_live/run_telemetry_rerun_cache.json`) returned **`8/8 CACHE_HIT` at `0` HTTP POSTs and `$0.000` extra spend (`$2.691` avoided)**.
-- **Broadcast Mastering QA (`dist/babelsberg_live/qa_report.json` & `live_reel_qa_report.json`):** Both `master_1080p24.mp4` (`29.4 MB`) and `fluxspec_babelsberg_live_reel.mp4` (`28.5 MB`) passed `audit_master` via `ffprobe` + `ffmpeg ebur128`: **`1920x1080`, `24.0 fps` exact, `58.0s` (`1,392` frames), H.264 High (`yuv420p`) + 48 kHz Stereo AAC (`-14.4 LUFS`, within `-14.2 +/- 1.0 LUFS`)**.
+- **Broadcast Mastering QA (`dist/babelsberg_live/cinema_cut_qa_report.json` & `qa_report.json`):** Primary 8/8 full-motion cinema cut `fluxspec_threshold_cinema_cut_1080p24.mp4` (`79.6 MB`, native FLUX foley + custom theatrical sub-bass score & risers) passed `audit_master` via `ffprobe` + 2-pass linear `ebur128`: **`1920x1080`, `24.0 fps` exact, `47.75s` (`1,146` frames), H.264 High (`yuv420p`) + 48 kHz 256k Stereo AAC (`-13.9 LUFS`, within `-14.0 +/- 1.0 LUFS`)**. Comparison `58.0s` master `master_1080p24.mp4` (`29.4 MB`, `-14.4 LUFS`) remains preserved intact.
 
 ---
 
@@ -40,7 +41,7 @@ Executed live via `scripts/run_bfl_production.py --storyboard examples/babelsber
 
 ### Option A: Zero-Install Browser Walkthrough (GitHub Pages, 0 API Keys)
 
-1. Open the [Live QC Workbench](https://alphonshhhomenicmtu.github.io/flux-in-production-studio/). It opens directly in **`LIVE BFL API VERIFIED`** mode showcasing all **8 real rendered Studio Babelsberg thumbnails** (`web/live_shots/BB_*.jpg`), live BFL request IDs, and exact credit reconciliation (`14,720 / 15,000 cr remaining`).
+1. Open the [Live QC Workbench](https://alphonshhhomenicmtu.github.io/flux-in-production-studio/). It opens directly in **`LIVE BFL API VERIFIED · 8/8 FULL-MOTION FLUX-3-VIDEO`** mode showcasing all **8 real rendered Studio Babelsberg motion clips** (`web/live_shots/BB_*.jpg`), official `1920x1080` theatrical poster (`web/threshold-poster-1080p.png`), live BFL request IDs, and exact credit reconciliation (`14,270 / 15,000 cr remaining`).
 2. Click **Start 60s Walkthrough** at the top of the page.
 3. **Step 1 (8-Shot Final Cut):** Inspect the `58.0s` (`1,392` frames @ `24fps` non-drop-frame) sequence (`BB_001` through `BB_006`) across all six live BFL endpoints, complete with real per-shot `request_id`, `spec_hash`, `artifact_sha256`, latency, and settled credit receipts.
 4. **Step 2 (Hell vs. Heaven Spec Proof):** Compare naive single-call payloads (`3/24` Studio Babelsberg, `6/51` RTL) against OpenAPI-compiled payloads (`24/24` and `51/51`) with `disable_pup: true`, `mode: "i2v"` keyframes, locked seeds, and stripped negative flags.
@@ -51,7 +52,7 @@ Executed live via `scripts/run_bfl_production.py --storyboard examples/babelsber
 ### Option B: Local Offline CLI Verification (`$0` Spend, Zero Runtime Dependencies)
 
 ```bash
-# 1. Run full automated QA & pipeline suite (151/151 passing, $0 spend, network blocked in conftest.py)
+# 1. Run full automated QA & pipeline suite (152/152 passing, $0 spend, network blocked in conftest.py)
 uv run --with pytest pytest -q
 
 # 2. Score naive (Hell) vs. compiled (Heaven) payloads; regenerates evals/results.json + web/eval-data.js
@@ -74,7 +75,7 @@ BFL_API_KEY="$BFL_API_KEY" uv run python scripts/run_bfl_production.py \
   --live --check-credits --max-usd 35.0 --session-max-usd 35.0 --render
 ```
 
-Verified on 2026-12-09: **`151 passed`** (`0` failed, `0` skipped) with zero third-party Python runtime dependencies (`pyproject.toml` `dependencies = []`), `0` `gitleaks` findings across tracked files and live outputs, and `0` console errors / `0px` horizontal overflow in headless Chrome at `1440x900` and `390x844` (with all live thumbnails loaded at `960x540`). `tests/conftest.py` strips `BFL_API_KEY` and blocks `urlopen` in every test so offline CI can never accidentally spend credits.
+Verified on 2026-12-09: **`152 passed`** (`0` failed, `0` skipped) with zero third-party Python runtime dependencies (`pyproject.toml` `dependencies = []`), `0` `gitleaks` findings across tracked files and live outputs, and `0` console errors / `0px` horizontal overflow in headless Chrome at `1440x900` and `390x844` (with all live thumbnails loaded at `960x540`). `tests/conftest.py` strips `BFL_API_KEY` and blocks `urlopen` in every test so offline CI can never accidentally spend credits.
 
 ---
 
