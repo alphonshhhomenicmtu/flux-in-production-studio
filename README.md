@@ -8,7 +8,7 @@ Production orchestration pipeline, quantitative visual continuity auditor, and i
 - **Official 1920x1080 Theatrical Poster Frame (PNG):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/threshold-poster-1080p.png (`web/threshold-poster-1080p.png`)
 - **Live 8/8 Motion Continuity Contact Sheet (1920x1080 PNG):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/babelsberg-continuity-contact-sheet.png (`web/babelsberg-continuity-contact-sheet.png`)
 - **8-Slide Production & Live Proof Pitch Deck (PDF):** https://alphonshhhomenicmtu.github.io/flux-in-production-studio/flux-production-deck.pdf (`docs/flux-production-deck.pdf`)
-- **1080p/24fps Live Assembly Reel (YouTube):** https://www.youtube.com/watch?v=Rdq-wseP55E (earlier pipeline assembly archive: https://www.youtube.com/watch?v=ravl_6X0nKE)
+- **1080p/24fps 8/8 Live Full-Motion Cinema Cut (YouTube):** https://www.youtube.com/watch?v=HtQrMyJEZJY (2-video + 6-still live reel: https://www.youtube.com/watch?v=Rdq-wseP55E; earlier pipeline archive: https://www.youtube.com/watch?v=ravl_6X0nKE)
 - **GitHub Repository:** https://github.com/alphonshhhomenicmtu/flux-in-production-studio
 - **License:** Apache-2.0 ([LICENSE](./LICENSE))
 
