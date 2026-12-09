@@ -131,6 +131,7 @@ def run_production(
             config=BFLConfig(
                 mock_mode=mock_mode,
                 charge_mock_budget=charge_mock_budget,
+                timeout_sec=300.0 if live else 180.0,
                 session_max_usd=session_max_usd,
                 session_max_calls=session_max_calls,
             ),
@@ -210,8 +211,9 @@ def run_production(
             (previous_frames[ref] for ref in shot.character_refs if ref in previous_frames),
             None,
         )
-        for char_ref in shot.character_refs:
-            previous_frames.setdefault(char_ref, res.artifact_path)
+        if res.artifact_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            for char_ref in shot.character_refs:
+                previous_frames.setdefault(char_ref, res.artifact_path)
 
         rep = check_shot_consistency(
             image_path=res.artifact_path,

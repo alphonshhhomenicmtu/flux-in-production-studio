@@ -43,22 +43,36 @@ def build_ffmpeg_command(
     filter_parts: list[str] = []
     concat_inputs: list[str] = []
 
+    video_exts = {".mp4", ".mov", ".mkv", ".webm"}
     for idx, (shot, frame_path) in enumerate(zip(storyboard.shots, frame_paths)):
-        cmd.extend(
-            [
-                "-loop",
-                "1",
-                "-t",
-                f"{shot.duration_sec:.3f}",
-                "-framerate",
-                str(storyboard.target_fps),
-                "-i",
-                str(frame_path),
-            ]
-        )
+        if frame_path.suffix.lower() in video_exts:
+            cmd.extend(
+                [
+                    "-stream_loop",
+                    "-1",
+                    "-t",
+                    f"{shot.duration_sec:.3f}",
+                    "-i",
+                    str(frame_path),
+                ]
+            )
+        else:
+            cmd.extend(
+                [
+                    "-loop",
+                    "1",
+                    "-t",
+                    f"{shot.duration_sec:.3f}",
+                    "-framerate",
+                    str(storyboard.target_fps),
+                    "-i",
+                    str(frame_path),
+                ]
+            )
         filter_parts.append(
             f"[{idx}:v]scale=1920:1080:force_original_aspect_ratio=decrease,"
-            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={storyboard.target_fps}[v{idx}]"
+            f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={storyboard.target_fps},"
+            f"format=yuv420p,setpts=PTS-STARTPTS[v{idx}]"
         )
         concat_inputs.append(f"[v{idx}]")
 

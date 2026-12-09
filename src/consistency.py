@@ -81,8 +81,48 @@ def _rgb_distance_norm(a: tuple[int, int, int], b: tuple[int, int, int]) -> floa
 # --------------------------------------------------------------------- headers
 
 
+_VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".webm"}
+
+
+def _ffprobe_video_dimensions(media_path: Path) -> Optional[tuple[int, int]]:
+    """Probe the primary video stream dimensions via ffprobe (for flux-3-video MP4 clips)."""
+    ffprobe = shutil.which("ffprobe")
+    if ffprobe is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=s=x:p=0",
+                str(media_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        parts = line.strip().lower().split("x")
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            w, h = int(parts[0]), int(parts[1])
+            if w > 0 and h > 0:
+                return w, h
+    return None
+
+
 def image_dimensions(image_path: Path) -> tuple[int, int]:
-    """Width and height from the PNG IHDR or JPEG SOF header (no decode)."""
+    """Width and height from PNG IHDR, JPEG SOF header, or ffprobe for MP4 video clips."""
     raw = image_path.read_bytes()
     if raw[:8] == b"\x89PNG\r\n\x1a\n":
         width, height = struct.unpack(">II", raw[16:24])
@@ -103,7 +143,11 @@ def image_dimensions(image_path: Path) -> tuple[int, int]:
                 return int(width), int(height)
             pos += 2 + length
         raise ValueError(f"JPEG has no SOF header: {image_path}")
-    raise ValueError(f"Unsupported image format (expected PNG or JPEG): {image_path}")
+    if (len(raw) >= 8 and raw[4:8] == b"ftyp") or image_path.suffix.lower() in _VIDEO_EXTS:
+        probed = _ffprobe_video_dimensions(image_path)
+        if probed is not None:
+            return probed
+    raise ValueError(f"Unsupported image format (expected PNG, JPEG, or decodable video): {image_path}")
 
 
 # --------------------------------------------------------------------- decode

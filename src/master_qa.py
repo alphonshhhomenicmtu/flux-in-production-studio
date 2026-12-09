@@ -254,14 +254,26 @@ def generate_contact_sheet(
         cmd: list[str] = ["ffmpeg", "-y"]
         for p in frame_paths:
             cmd.extend(["-i", str(p)])
-        inputs = "".join(f"[{i}:v]scale={thumb_width}:{thumb_height}[t{i}];" for i in range(len(frame_paths)))
-        t_refs = "".join(f"[t{i}]" for i in range(len(frame_paths)))
-        filter_complex = f"{inputs}{t_refs}xstack=inputs={len(frame_paths)}:layout="
-        layouts = [
-            f"{(i % cols) * (thumb_width + 8)}_{ (i // cols) * (thumb_height + 8)}"
-            for i in range(len(frame_paths))
-        ]
-        filter_complex += "|".join(layouts) + ":fill=#11141B[sheet]"
+        if len(frame_paths) == 1:
+            filter_complex = (
+                f"[0:v]trim=end_frame=1,setpts=PTS-STARTPTS,"
+                f"scale={thumb_width}:{thumb_height}:force_original_aspect_ratio=decrease,"
+                f"pad={thumb_width}:{thumb_height}:(ow-iw)/2:(oh-ih)/2:color=#11141B,setsar=1[sheet]"
+            )
+        else:
+            inputs = "".join(
+                f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS,"
+                f"scale={thumb_width}:{thumb_height}:force_original_aspect_ratio=decrease,"
+                f"pad={thumb_width}:{thumb_height}:(ow-iw)/2:(oh-ih)/2:color=#11141B,setsar=1[t{i}];"
+                for i in range(len(frame_paths))
+            )
+            t_refs = "".join(f"[t{i}]" for i in range(len(frame_paths)))
+            filter_complex = f"{inputs}{t_refs}xstack=inputs={len(frame_paths)}:layout="
+            layouts = [
+                f"{(i % cols) * (thumb_width + 8)}_{(i // cols) * (thumb_height + 8)}"
+                for i in range(len(frame_paths))
+            ]
+            filter_complex += "|".join(layouts) + ":fill=#11141B[sheet]"
         cmd.extend(["-filter_complex", filter_complex, "-map", "[sheet]", "-frames:v", "1", str(out_path)])
         subprocess.run(cmd, check=True, capture_output=True, text=True)
         return out_path
