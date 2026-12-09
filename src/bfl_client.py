@@ -598,12 +598,16 @@ def _entry_micro_usd(entry: Mapping[str, Any]) -> int:
 
 @dataclass
 class CreditCapLedger:
-    """Append-only JSONL cost ledger enforcing a hard USD budget cap in exact integer micro-USD."""
+    """Thread-safe append-only JSONL cost ledger enforcing a hard USD cap in exact micro-USD."""
 
     ledger_path: Path
     max_usd: float = 250.0
+    ignore_mock_rows: bool = False
     _entries: list[dict[str, Any]] = field(default_factory=list, init=False, repr=False)
     _max_micro_usd: int = field(default=0, init=False, repr=False)
+    _lock: threading.RLock = field(default_factory=threading.RLock, init=False, repr=False)
+    _reservations_micro_usd: dict[str, int] = field(default_factory=dict, init=False, repr=False)
+    _reservation_seq: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if isinstance(self.max_usd, bool) or not isinstance(self.max_usd, (int, float)) or not math.isfinite(self.max_usd):
@@ -620,7 +624,8 @@ class CreditCapLedger:
     @property
     def entries(self) -> list[dict[str, Any]]:
         """Return a shallow copy of recorded ledger entries."""
-        return list(self._entries)
+        with self._lock:
+            return list(self._entries)
 
     @property
     def max_micro_usd(self) -> int:
@@ -630,12 +635,29 @@ class CreditCapLedger:
     @property
     def total_spent_micro_usd(self) -> int:
         """Cumulative recorded spend in exact integer micro-USD (deduplicated by request_id)."""
-        return sum(_entry_micro_usd(e) for e in _latest_rows(self._entries))
+        with self._lock:
+            return sum(
+                _entry_micro_usd(e)
+                for e in _latest_rows(self._entries, skip_mock=self.ignore_mock_rows)
+            )
+
+    @property
+    def reserved_micro_usd(self) -> int:
+        """In-flight pre-dispatch budget reservations in exact integer micro-USD."""
+        with self._lock:
+            return sum(self._reservations_micro_usd.values())
+
+    @property
+    def committed_micro_usd(self) -> int:
+        """Total recorded spend plus in-flight pre-dispatch reservations in exact micro-USD."""
+        with self._lock:
+            return self.total_spent_micro_usd + self.reserved_micro_usd
 
     @property
     def remaining_micro_usd(self) -> int:
-        """Remaining budget in exact integer micro-USD."""
-        return max(0, self._max_micro_usd - self.total_spent_micro_usd)
+        """Remaining budget in exact integer micro-USD (accounts for in-flight reservations)."""
+        with self._lock:
+            return max(0, self._max_micro_usd - self.committed_micro_usd)
 
     @property
     def total_spent_usd(self) -> float:
@@ -654,17 +676,51 @@ class CreditCapLedger:
     def can_afford(self, estimated_cost_usd: float) -> bool:
         """Return True if adding estimated_cost_usd stays within max_usd (exact micro-USD)."""
         call_micro = usd_to_micro_usd(estimated_cost_usd)
-        return (self.total_spent_micro_usd + call_micro) <= self._max_micro_usd
+        with self._lock:
+            return (self.committed_micro_usd + call_micro) <= self._max_micro_usd
 
     def assert_within_budget(self, shot_id: str, model: str, estimated_cost_usd: float) -> None:
         """Raise CreditCapExceededError if the planned call would exceed max_usd."""
-        if not self.can_afford(estimated_cost_usd):
-            projected = micro_usd_to_usd(self.total_spent_micro_usd + usd_to_micro_usd(estimated_cost_usd))
-            raise CreditCapExceededError(
-                f"Credit cap exceeded for shot '{shot_id}' ({model}): "
-                f"spent=${self.total_spent_usd:.4f} + call=${estimated_cost_usd:.4f} = "
-                f"${projected:.4f} > max_usd=${self.max_usd:.4f}"
-            )
+        call_micro = usd_to_micro_usd(estimated_cost_usd)
+        with self._lock:
+            committed = self.committed_micro_usd
+            if (committed + call_micro) > self._max_micro_usd:
+                projected = micro_usd_to_usd(committed + call_micro)
+                raise CreditCapExceededError(
+                    f"Credit cap exceeded for shot '{shot_id}' ({model}): "
+                    f"committed=${micro_usd_to_usd(committed):.4f} + call=${estimated_cost_usd:.4f} = "
+                    f"${projected:.4f} > max_usd=${self.max_usd:.4f}"
+                )
+
+    def reserve_budget(self, shot_id: str, model: str, estimated_cost_usd: float) -> str:
+        """Atomically check and reserve budget before dispatching a request across threads."""
+        call_micro = usd_to_micro_usd(estimated_cost_usd)
+        with self._lock:
+            self.assert_within_budget(shot_id, model, estimated_cost_usd)
+            self._reservation_seq += 1
+            token = f"rsv-{self._reservation_seq}"
+            self._reservations_micro_usd[token] = call_micro
+            return token
+
+    def release_reservation(self, token: str | None) -> None:
+        """Release an unused in-flight budget reservation (idempotent no-op if unknown)."""
+        if token is None:
+            return
+        with self._lock:
+            self._reservations_micro_usd.pop(token, None)
+
+    def latest_live_entry(self, shot_id: str) -> dict[str, Any] | None:
+        """Return the latest non-mock ledger row for a shot, if one exists."""
+        with self._lock:
+            found: dict[str, Any] | None = None
+            for entry in self._entries:
+                if entry.get("shot_id") != shot_id:
+                    continue
+                request_id = str(entry.get("request_id", ""))
+                if entry.get("mocked") is not False or request_id.startswith("mock-"):
+                    continue
+                found = dict(entry)
+            return found
 
     def record(
         self,
@@ -676,41 +732,52 @@ class CreditCapLedger:
         mocked: bool,
         status: str = "Ready",
         polling_url: str | None = None,
+        reservation_token: str | None = None,
         **extra: Any,
     ) -> dict[str, Any]:
-        """Append a secret-redacted generation cost entry to the JSONL ledger."""
-        self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        """Append a secret-redacted generation cost entry to the JSONL ledger atomically."""
         request_key = str(request_id)
         call_micro = usd_to_micro_usd(estimated_cost_usd)
-        prior_micro = 0
-        for previous in reversed(self._entries):
-            if str(previous.get("request_id", "")) == request_key:
-                prior_micro = _entry_micro_usd(previous)
-                break
-        cumulative_micro = max(0, self.total_spent_micro_usd - prior_micro + call_micro)
-        entry: dict[str, Any] = {
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            "shot_id": shot_id,
-            "model": model,
-            "request_id": request_id,
-            "seed": seed,
-            "estimated_cost_usd": micro_usd_to_usd(call_micro),
-            "estimated_cost_micro_usd": call_micro,
-            "cumulative_usd": micro_usd_to_usd(cumulative_micro),
-            "cumulative_micro_usd": cumulative_micro,
-            "max_usd": self.max_usd,
-            "mocked": mocked,
-            "status": status,
-        }
-        if polling_url:
-            entry["polling_url"] = polling_url
-        for key, value in extra.items():
-            if value is not None and key not in entry:
-                entry[key] = redact_secrets(value)
-        self._entries.append(entry)
-        with self.ledger_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
-        return entry
+        with self._lock:
+            if reservation_token is not None:
+                self._reservations_micro_usd.pop(reservation_token, None)
+            self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
+            skip_this_row = self.ignore_mock_rows and (mocked or request_key.startswith("mock-"))
+            if skip_this_row:
+                cumulative_micro = self.total_spent_micro_usd
+            else:
+                prior_micro = 0
+                for previous in reversed(self._entries):
+                    prev_req = str(previous.get("request_id", ""))
+                    if self.ignore_mock_rows and (previous.get("mocked") or prev_req.startswith("mock-")):
+                        continue
+                    if prev_req == request_key:
+                        prior_micro = _entry_micro_usd(previous)
+                        break
+                cumulative_micro = max(0, self.total_spent_micro_usd - prior_micro + call_micro)
+            entry: dict[str, Any] = {
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "shot_id": shot_id,
+                "model": model,
+                "request_id": request_id,
+                "seed": seed,
+                "estimated_cost_usd": micro_usd_to_usd(call_micro),
+                "estimated_cost_micro_usd": call_micro,
+                "cumulative_usd": micro_usd_to_usd(cumulative_micro),
+                "cumulative_micro_usd": cumulative_micro,
+                "max_usd": self.max_usd,
+                "mocked": mocked,
+                "status": status,
+            }
+            if polling_url:
+                entry["polling_url"] = polling_url
+            for key, value in extra.items():
+                if value is not None and key not in entry:
+                    entry[key] = redact_secrets(value)
+            self._entries.append(entry)
+            with self.ledger_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry) + "\n")
+            return entry
 
 
 @dataclass(frozen=True)
@@ -998,10 +1065,87 @@ class BFLClient:
             clock=self._clock,
             sleep=self._sleep,
         )
-        self.session_calls = 0
-        self.session_spent_usd = 0.0
+        self._session_lock = threading.RLock()
+        self._session_calls = 0
+        self._session_spent_micro_usd = 0
         self._spec_locks: dict[str, threading.Lock] = {}
         self._spec_locks_guard = threading.Lock()
+        self._telemetry_lock = threading.Lock()
+        self._telemetry: dict[str, Any] = {
+            "submits_attempted": 0,
+            "submits_succeeded": 0,
+            "mock_generations": 0,
+            "cache_hits": 0,
+            "idempotency_savings_micro_usd": 0,
+            "pending_resumes": 0,
+            "retries_429": 0,
+            "retries_5xx": 0,
+            "retries_network": 0,
+            "submit_uncertain": 0,
+            "terminal_errors": 0,
+            "api_errors": 0,
+            "rate_limit_wait_sec": 0.0,
+            "retry_sleep_sec": 0.0,
+        }
+
+    @property
+    def session_calls(self) -> int:
+        with self._session_lock:
+            return self._session_calls
+
+    @session_calls.setter
+    def session_calls(self, value: int) -> None:
+        with self._session_lock:
+            self._session_calls = int(value)
+
+    @property
+    def session_spent_micro_usd(self) -> int:
+        with self._session_lock:
+            return self._session_spent_micro_usd
+
+    @property
+    def session_spent_usd(self) -> float:
+        return micro_usd_to_usd(self.session_spent_micro_usd)
+
+    @session_spent_usd.setter
+    def session_spent_usd(self, value: float) -> None:
+        with self._session_lock:
+            self._session_spent_micro_usd = usd_to_micro_usd(value)
+
+    def _bump_telemetry(self, **deltas: int | float) -> None:
+        with self._telemetry_lock:
+            for key, delta in deltas.items():
+                if key in self._telemetry:
+                    self._telemetry[key] += delta
+
+    def telemetry_snapshot(self) -> dict[str, Any]:
+        """Return a thread-safe, secret-redacted snapshot of retry, cache, and budget telemetry."""
+        with self._telemetry_lock:
+            snap = dict(self._telemetry)
+        with self._session_lock:
+            session_calls = self._session_calls
+            session_micro = self._session_spent_micro_usd
+        snap["rate_limit_wait_sec"] = round(float(snap["rate_limit_wait_sec"]), 6)
+        snap["retry_sleep_sec"] = round(float(snap["retry_sleep_sec"]), 6)
+        snap["idempotency_savings_usd"] = micro_usd_to_usd(int(snap["idempotency_savings_micro_usd"]))
+        snap["session_calls"] = session_calls
+        snap["session_spent_micro_usd"] = session_micro
+        snap["session_spent_usd"] = micro_usd_to_usd(session_micro)
+        snap["session_max_calls"] = self.config.session_max_calls
+        snap["session_max_usd"] = self.config.session_max_usd
+        snap["mock_mode"] = self.config.mock_mode
+        if self.ledger is not None:
+            snap["ledger"] = {
+                "max_usd": self.ledger.max_usd,
+                "max_micro_usd": self.ledger.max_micro_usd,
+                "total_spent_usd": self.ledger.total_spent_usd,
+                "total_spent_micro_usd": self.ledger.total_spent_micro_usd,
+                "reserved_micro_usd": self.ledger.reserved_micro_usd,
+                "remaining_usd": self.ledger.remaining_usd,
+                "remaining_micro_usd": self.ledger.remaining_micro_usd,
+                "ignore_mock_rows": self.ledger.ignore_mock_rows,
+            }
+        return redact_secrets(snap)
 
     def _resolve_api_key(self) -> str:
         api_key = os.environ.get(self.config.api_key_env, "").strip()
@@ -1127,7 +1271,7 @@ class BFLClient:
 
         with self._lock_for(spec_hash):
             if self.config.idempotent:
-                cached = self._cached_result(shot, spec_hash, out_dir)
+                cached = self._cached_result(shot, spec_hash, out_dir, ref_label=ref_label)
                 if cached is not None:
                     return cached
             return self._generate_uncached(
@@ -1138,7 +1282,14 @@ class BFLClient:
         with self._spec_locks_guard:
             return self._spec_locks.setdefault(spec_hash, threading.Lock())
 
-    def _cached_result(self, shot: ShotSpec, spec_hash: str, out_dir: Path) -> GenerationResult | None:
+    def _cached_result(
+        self,
+        shot: ShotSpec,
+        spec_hash: str,
+        out_dir: Path,
+        *,
+        ref_label: str | None = None,
+    ) -> GenerationResult | None:
         """Return the earlier Ready render of this exact spec if its file is intact."""
         if self.ledger is None:
             return None
@@ -1155,6 +1306,12 @@ class BFLClient:
             target = out_dir / source.name
             if target.resolve() != source.resolve():
                 target.write_bytes(source.read_bytes())
+            avoided_micro = _entry_micro_usd(entry)
+            if avoided_micro == 0 and (not self.config.mock_mode or self.config.charge_mock_budget):
+                avoided_micro = usd_to_micro_usd(
+                    planned_shot_cost_usd(shot, has_reference=ref_label is not None)
+                )
+            self._bump_telemetry(cache_hits=1, idempotency_savings_micro_usd=avoided_micro)
             return GenerationResult(
                 shot_id=shot.shot_id,
                 model=shot.model.value,
@@ -1172,25 +1329,37 @@ class BFLClient:
                     "spec_hash": spec_hash,
                     "artifact_sha256": entry.get("artifact_sha256"),
                     "reference_chained_from": entry.get("reference_chained_from"),
+                    "idempotency_savings_micro_usd": avoided_micro,
+                    "idempotency_savings_usd": micro_usd_to_usd(avoided_micro),
                 },
             )
         return None
 
-    def _check_session_cap(self, shot: ShotSpec, estimated_cost: float) -> None:
+    def _reserve_session_budget(self, shot: ShotSpec, cost_micro: int) -> None:
+        """Atomically enforce and reserve per-session call and integer micro-USD caps."""
         cfg = self.config
-        if cfg.session_max_calls is not None and self.session_calls + 1 > cfg.session_max_calls:
-            raise SessionCapExceededError(
-                f"Session call cap reached before shot '{shot.shot_id}': "
-                f"{self.session_calls} of {cfg.session_max_calls} calls used"
-            )
-        if (
-            cfg.session_max_usd is not None
-            and self.session_spent_usd + estimated_cost > cfg.session_max_usd + 1e-9
-        ):
-            raise SessionCapExceededError(
-                f"Session USD cap reached before shot '{shot.shot_id}': "
-                f"${self.session_spent_usd:.4f} + ${estimated_cost:.4f} > ${cfg.session_max_usd:.4f}"
-            )
+        with self._session_lock:
+            if cfg.session_max_calls is not None and (self._session_calls + 1) > cfg.session_max_calls:
+                raise SessionCapExceededError(
+                    f"Session call cap reached before shot '{shot.shot_id}': "
+                    f"{self._session_calls} of {cfg.session_max_calls} calls used"
+                )
+            if cfg.session_max_usd is not None:
+                cap_micro = usd_to_micro_usd(cfg.session_max_usd)
+                if (self._session_spent_micro_usd + cost_micro) > cap_micro:
+                    raise SessionCapExceededError(
+                        f"Session USD cap reached before shot '{shot.shot_id}': "
+                        f"${micro_usd_to_usd(self._session_spent_micro_usd):.4f} + "
+                        f"${micro_usd_to_usd(cost_micro):.4f} > ${cfg.session_max_usd:.4f}"
+                    )
+            self._session_calls += 1
+            self._session_spent_micro_usd += cost_micro
+
+    def _release_session_budget(self, cost_micro: int) -> None:
+        """Roll back a per-session reservation when a request was rejected before billing."""
+        with self._session_lock:
+            self._session_calls = max(0, self._session_calls - 1)
+            self._session_spent_micro_usd = max(0, self._session_spent_micro_usd - cost_micro)
 
     def _generate_uncached(
         self,
@@ -1206,16 +1375,29 @@ class BFLClient:
             if (not self.config.mock_mode or self.config.charge_mock_budget)
             else 0.0
         )
-        self._check_session_cap(shot, estimated_cost)
+        cost_micro = usd_to_micro_usd(estimated_cost)
+        self._reserve_session_budget(shot, cost_micro)
+        reservation_token: str | None = None
         if self.ledger is not None:
-            self.ledger.assert_within_budget(shot.shot_id, shot.model.value, estimated_cost)
-        self.session_calls += 1
-        self.session_spent_usd = round(self.session_spent_usd + estimated_cost, 6)
+            try:
+                reservation_token = self.ledger.reserve_budget(
+                    shot.shot_id, shot.model.value, estimated_cost
+                )
+            except Exception:
+                self._release_session_budget(cost_micro)
+                raise
         started = self._clock()
 
         if self.config.mock_mode:
-            rgb = self._mock_rgb_for_shot(shot, characters=characters)
-            write_solid_png(artifact_path, shot.width, shot.height, rgb)
+            try:
+                rgb = self._mock_rgb_for_shot(shot, characters=characters)
+                write_solid_png(artifact_path, shot.width, shot.height, rgb)
+            except Exception:
+                if self.ledger is not None:
+                    self.ledger.release_reservation(reservation_token)
+                self._release_session_budget(cost_micro)
+                raise
+            self._bump_telemetry(mock_generations=1)
             req_id = hashlib.sha256(
                 f"mock:{shot.shot_id}:{shot.seed}:{shot.model.value}:{ref_label or ''}".encode(
                     "utf-8"
@@ -1246,9 +1428,12 @@ class BFLClient:
                 artifact_path=artifact_path,
                 payload=payload,
                 estimated_cost_usd=estimated_cost,
+                cost_micro=cost_micro,
                 reference_chained_from=ref_label,
                 spec_hash=spec_hash,
+                reservation_token=reservation_token,
             )
+            reservation_token = None
         latency_ms = int(round((self._clock() - started) * 1000))
         artifact_sha = sha256_hex(result.artifact_path.read_bytes())
         result.metadata.update(
@@ -1271,6 +1456,7 @@ class BFLClient:
                 artifact_sha256=artifact_sha,
                 latency_ms=latency_ms,
                 reference_chained_from=ref_label,
+                reservation_token=reservation_token,
             )
         return result
 
@@ -1320,12 +1506,14 @@ class BFLClient:
         attempts = max(1, self.config.max_retries)
         for attempt in range(attempts):
             wait = self._full_jitter(delay)
+            retry_kind: str | None = None
             try:
                 with urlrequest.urlopen(req, timeout=timeout) as resp:
                     return json.loads(resp.read().decode("utf-8"))
             except urlerror.HTTPError as exc:
                 body = self._http_error_body(exc)
                 if exc.code not in RETRYABLE_HTTP_STATUSES:
+                    self._bump_telemetry(api_errors=1)
                     raise BFLAPIError(
                         f"BFL API returned HTTP {exc.code} for {req.full_url}: {body}",
                         status_code=exc.code,
@@ -1333,11 +1521,17 @@ class BFLClient:
                     ) from None
                 if exc.code == 429:
                     wait = self._retry_after_sec(exc, delay)
+                    retry_kind = "retries_429"
+                else:
+                    retry_kind = "retries_5xx"
                 last_err = BFLAPIError(f"HTTP {exc.code}: {body}", status_code=exc.code, body=body)
             except (urlerror.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+                retry_kind = "retries_network"
                 last_err = exc
             if attempt + 1 >= attempts:
                 break
+            if retry_kind is not None:
+                self._bump_telemetry(**{retry_kind: 1, "retry_sleep_sec": wait})
             self._sleep(wait)
             delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
         raise RuntimeError(f"BFL API request failed after retries: {last_err}") from last_err
@@ -1361,16 +1555,20 @@ class BFLClient:
         attempts = max(1, self.config.max_retries)
         delay = max(0.05, self.config.poll_interval_sec)
         for attempt in range(attempts):
-            self._submit_bucket.acquire()
+            waited = self._submit_bucket.acquire()
+            self._bump_telemetry(submits_attempted=1, rate_limit_wait_sec=waited)
             try:
                 with urlrequest.urlopen(req, timeout=30.0) as resp:
                     raw = resp.read()
             except urlerror.HTTPError as exc:
                 body = self._http_error_body(exc)
                 if exc.code == 429 and attempt + 1 < attempts:
-                    self._sleep(self._retry_after_sec(exc, delay))
+                    sleep_sec = self._retry_after_sec(exc, delay)
+                    self._bump_telemetry(retries_429=1, retry_sleep_sec=sleep_sec)
+                    self._sleep(sleep_sec)
                     delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
                     continue
+                self._bump_telemetry(api_errors=1)
                 hint = " (out of credits)" if exc.code == 402 else ""
                 raise BFLAPIError(
                     f"BFL submit for shot '{shot_id}' was rejected with HTTP {exc.code}{hint}: {body}",
@@ -1378,6 +1576,7 @@ class BFLClient:
                     body=body,
                 ) from None
             except (urlerror.URLError, TimeoutError, OSError) as exc:
+                self._bump_telemetry(submit_uncertain=1)
                 raise BFLSubmitUncertainError(
                     f"BFL submit for shot '{shot_id}' got no response ({self._redact(str(exc))}). "
                     "The job may already be accepted and billed. Check the BFL dashboard before "
@@ -1386,10 +1585,12 @@ class BFLClient:
             try:
                 return json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
+                self._bump_telemetry(submit_uncertain=1)
                 raise BFLSubmitUncertainError(
                     f"BFL submit for shot '{shot_id}' returned a body that is not JSON. "
                     "The job may already be accepted and billed. Check the BFL dashboard."
                 ) from None
+        self._bump_telemetry(api_errors=1)
         raise BFLAPIError(f"BFL submit for shot '{shot_id}' stayed rate-limited (HTTP 429)", 429)
 
     def _download_sample(self, sample_url: str, shot_id: str) -> bytes:
@@ -1412,7 +1613,9 @@ class BFLClient:
             except (urlerror.URLError, TimeoutError, OSError) as exc:
                 last_err = exc
             if attempt + 1 < attempts:
-                self._sleep(self._full_jitter(delay))
+                wait = self._full_jitter(delay)
+                self._bump_telemetry(retries_network=1, retry_sleep_sec=wait)
+                self._sleep(wait)
                 delay = min(self.config.max_poll_interval_sec, delay * self.config.backoff_factor)
         raise SampleDownloadError(
             f"sample download failed for shot '{shot_id}' after {attempts} tries: {last_err}. "
@@ -1427,10 +1630,18 @@ class BFLClient:
         artifact_path: Path,
         payload: dict[str, Any],
         estimated_cost_usd: float,
+        cost_micro: int,
         reference_chained_from: str | None,
         spec_hash: str | None = None,
+        reservation_token: str | None = None,
     ) -> GenerationResult:
-        api_key = self._resolve_api_key()
+        try:
+            api_key = self._resolve_api_key()
+        except Exception:
+            if self.ledger is not None:
+                self.ledger.release_reservation(reservation_token)
+            self._release_session_budget(cost_micro)
+            raise
         endpoint = f"{self.config.base_url.rstrip('/')}/v1/{shot.model.value}"
         headers = {
             "x-key": api_key,
@@ -1445,6 +1656,8 @@ class BFLClient:
         try:
             submit_data = self._submit_once(submit_req, shot.shot_id)
         except BFLSubmitUncertainError:
+            # Job may be billed: transition reservation into SubmitUncertain ledger row
+            # and keep session spend charged.
             if self.ledger is not None:
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%f")
                 self.ledger.record(
@@ -1456,14 +1669,25 @@ class BFLClient:
                     mocked=False,
                     status="SubmitUncertain",
                     spec_hash=spec_hash,
+                    reservation_token=reservation_token,
                 )
+            raise
+        except Exception:
+            # Explicit HTTP rejection (e.g. 400/401/402/422/500): BFL did not bill the job.
+            if self.ledger is not None:
+                self.ledger.release_reservation(reservation_token)
+            self._release_session_budget(cost_micro)
             raise
 
         polling_url = submit_data.get("polling_url")
         request_id = str(submit_data.get("id", "unknown"))
         provider_cost = submit_data.get("cost")
         if not polling_url:
+            if self.ledger is not None:
+                self.ledger.release_reservation(reservation_token)
+            self._release_session_budget(cost_micro)
             raise RuntimeError(f"BFL API did not return polling_url for {shot.shot_id}")
+        self._bump_telemetry(submits_succeeded=1)
         # The provider has accepted the job. Persist the id before download so a
         # crash here can poll this request instead of posting a second one.
         if self.ledger is not None:
@@ -1478,6 +1702,7 @@ class BFLClient:
                 polling_url=str(polling_url),
                 provider_cost=provider_cost,
                 spec_hash=spec_hash,
+                reservation_token=reservation_token,
             )
         result = self.poll_accepted_job(
             shot=shot,
@@ -1487,6 +1712,7 @@ class BFLClient:
             estimated_cost_usd=estimated_cost_usd,
             reference_chained_from=reference_chained_from,
             record_ready=False,
+            spec_hash=spec_hash,
         )
         if result.metadata.get("provider_cost") is None and provider_cost is not None:
             result.metadata["provider_cost"] = provider_cost
@@ -1502,6 +1728,7 @@ class BFLClient:
         reference_chained_from: str | None = None,
         *,
         record_ready: bool = True,
+        spec_hash: str | None = None,
     ) -> GenerationResult:
         """Poll an already accepted job and download its sample. Does not POST."""
         api_key = self._resolve_api_key()
@@ -1528,13 +1755,17 @@ class BFLClient:
                 temporary = final_path.with_name(final_path.name + ".part")
                 temporary.write_bytes(data)
                 temporary.replace(final_path)
+                artifact_sha = sha256_hex(data)
                 meta: dict[str, Any] = {
                     "sample_url": sample_url,
                     "polls": polls,
                     "format": extension.lstrip("."),
                     "reference_chained_from": reference_chained_from,
                     "resumed_pending": record_ready,
+                    "artifact_sha256": artifact_sha,
                 }
+                if spec_hash is not None:
+                    meta["spec_hash"] = spec_hash
                 if settled_cost is not None:
                     meta["provider_cost"] = settled_cost
                     meta["settled_cost_credits"] = settled_cost
@@ -1552,20 +1783,27 @@ class BFLClient:
                     reference_chained_from=reference_chained_from,
                     metadata=meta,
                 )
-                if record_ready and self.ledger is not None:
-                    self.ledger.record(
-                        shot_id=shot.shot_id,
-                        model=shot.model.value,
-                        request_id=request_id,
-                        seed=shot.seed,
-                        estimated_cost_usd=estimated_cost_usd,
-                        mocked=False,
-                        status="Ready",
-                        polling_url=polling_url,
-                        provider_cost=settled_cost,
-                    )
+                if record_ready:
+                    self._bump_telemetry(pending_resumes=1)
+                    if self.ledger is not None:
+                        self.ledger.record(
+                            shot_id=shot.shot_id,
+                            model=shot.model.value,
+                            request_id=request_id,
+                            seed=shot.seed,
+                            estimated_cost_usd=estimated_cost_usd,
+                            mocked=False,
+                            status="Ready",
+                            polling_url=polling_url,
+                            provider_cost=settled_cost,
+                            spec_hash=spec_hash,
+                            artifact_path=str(final_path),
+                            artifact_sha256=artifact_sha,
+                            reference_chained_from=reference_chained_from,
+                        )
                 return generated
             if status not in IN_PROGRESS_STATUSES:
+                self._bump_telemetry(terminal_errors=1)
                 if self.ledger is not None:
                     self.ledger.record(
                         shot_id=shot.shot_id,
@@ -1576,6 +1814,7 @@ class BFLClient:
                         mocked=False,
                         status=status,
                         polling_url=polling_url,
+                        spec_hash=spec_hash,
                     )
                 detail = self._redact(json.dumps(result)[:1000])
                 raise BFLTerminalStatusError(

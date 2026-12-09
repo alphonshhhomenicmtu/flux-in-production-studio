@@ -18,21 +18,21 @@ Production orchestration pipeline, quantitative visual continuity auditor, and i
 1. Open the [Live QC Workbench](https://alphonshhhomenicmtu.github.io/flux-in-production-studio/) and click **Start 60s Walkthrough** at the top of the page.
 2. **Step 1 (8-Shot Final Cut):** Inspect the full `58.0s` (`1,392` frames @ `24fps` non-drop-frame) Studio Babelsberg sequence (`BB_001` through `BB_006`), orchestrating all six verified BFL endpoints at `$2.691` (`2,691,000 micro-USD`) per single pass.
 3. **Step 2 (Hell vs. Heaven Spec Proof):** Compare naive single-call payloads (`3/24` Studio Babelsberg, `6/51` RTL) against OpenAPI-compiled payloads (`24/24` and `51/51`) with `disable_pup: true`, `mode: "i2v"` keyframes, locked seeds, and stripped negative flags.
-4. **Step 3 (Continuity Delta Table & QC Workbench):** Review every adjacent cut in the side-by-side table (`CIELAB dE2000`, `BT.709` luminance delta, `SSIM` lock badge, and intentional lighting-register separation where `BB_003A` maps to `THRESHOLD SPLIT`). Click **Simulate BB_004 Drift Gate** to watch an exposure jump trigger a `RED` badge, queue `flux-kontext-pro`, and flip that shot's `.edl` and `.otio` markers from `GREEN` to `RED` live.
+4. **Step 3 (Continuity Delta Table & Before/After CIEDE2000 Repair Telemetry):** Review every adjacent cut in the side-by-side table (`CIELAB dE2000`, `BT.709` luminance delta, `SSIM` lock badge, and intentional lighting-register separation where `BB_003A` maps to `THRESHOLD SPLIT`). Click **Simulate Drift Gate** to watch `BB_004` trigger a `RED` badge and flip its `.edl`/`.otio` markers live, then inspect the **Before/After CIEDE2000 Repair & Production Reliability Telemetry** card right below to toggle 1-Shot Kontext Repair (`98.5%` spend saved via SHA-256 `spec_hash` cache), 100% Cache Re-Run (`0` HTTP POSTs), and 429 / Crash-Resume / `SubmitUncertain` fault recovery.
 5. **Step 4 (Integer Micro-USD Guardrail):** Click **Test Cap Breach Block** in the `$150` top-up spend simulator to verify local pre-dispatch rejection at `0` HTTP calls when a request exceeds `150,000,000 micro-USD`.
 6. **Step 5 (24fps NLE Handoff):** Preview and download verified **SMPTE CMX 3600 `.edl`**, **ASWF OpenTimelineIO `.otio`** (with `Marker.2` continuity locators and `-14.2 LUFS` audio track), and **RFC-4180 formula-safe `.csv`** files in one click.
 
 ### Option B: Local Offline CLI Verification (`$0` Spend, Zero Runtime Dependencies)
 
 ```bash
-# 1. Run full automated QA & pipeline suite (130/130 passing, $0 spend, network blocked in conftest.py)
+# 1. Run full automated QA & pipeline suite (145/145 passing, $0 spend, network blocked in conftest.py)
 uv run --with pytest pytest -q
 
 # 2. Score naive (Hell) vs. compiled (Heaven) payloads; regenerates evals/results.json + web/eval-data.js
 uv run python -m src.cli eval --storyboard examples/babelsberg_heaven_hell.json --rtl-package \
   --out evals/results.json --web-out web/eval-data.js
 
-# 3. Generate the 8-shot Studio Babelsberg Final Cut (58.0s, 1,392 frames @ 24fps) + continuity & editorial bundle ($0 mock)
+# 3. Generate the 8-shot Studio Babelsberg Final Cut (58.0s, 1,392 frames @ 24fps) + continuity, telemetry & editorial bundle ($0 mock)
 uv run python scripts/run_bfl_production.py --storyboard examples/babelsberg_final_8shot.json \
   --out dist/babelsberg_final --max-usd 150.0 --mock
 
@@ -46,7 +46,7 @@ uv run python -m src.cli export-editorial --storyboard examples/babelsberg_final
 uv run python scripts/run_real_rtl_credits.py --out dist/rtl_dry --max-usd 5
 ```
 
-Verified on 2026-12-07: **`130 passed`** (`0` failed, `0` skipped) with zero third-party Python runtime dependencies (`pyproject.toml` `dependencies = []`), `0` `gitleaks` findings across git history and tracked files, and `0` console errors / `0px` horizontal overflow in headless Chrome at `1440x900` and `390x844`. Every number on this page comes from deterministic offline runs at `$0` spend. `tests/conftest.py` strips `BFL_API_KEY` and blocks `urlopen` in every test, so the suite cannot spend credits even with a real key exported.
+Verified on 2026-12-09: **`145 passed`** (`0` failed, `0` skipped) with zero third-party Python runtime dependencies (`pyproject.toml` `dependencies = []`), `0` `gitleaks` findings across git history and tracked files, and `0` console errors / `0px` horizontal overflow in headless Chrome at `1440x900` and `390x844`. Every number on this page comes from deterministic offline runs at `$0` spend. `tests/conftest.py` strips `BFL_API_KEY` and blocks `urlopen` in every test, so the suite cannot spend credits even with a real key exported.
 
 ---
 
@@ -63,10 +63,10 @@ Generative models produce isolated frames, while theatrical post-production deli
 
 ## Spend Safety & Live BFL API Contracts (`src/bfl_client.py`)
 
-- **Live billing is strictly opt-in.** Both runners default to offline mode unless `--live` is explicitly passed, and `--live` refuses to start without `BFL_API_KEY`. `run_bfl_production.py --smoke` caps a first live test at `$5` and one shot. `BFLClient.get_credits()` checks `GET /v1/credits` (`1 credit = $0.01 USD`) before spending.
-- **Exact integer micro-USD accounting.** `CreditCapLedger` tracks spend, reservations, and hard caps in integer micro-USD (`1 USD = 1,000,000 micro-USD`) so cumulative totals across large runs never accumulate floating-point rounding drift, and redacts secrets recursively across nested dicts, lists, tuples, and sets before writing JSONL or receipts.
-- **Submit-once POST & crash-safe resume.** If a submit POST times out, the ledger writes a `SubmitUncertain` entry (counted against the cap) and stops; only HTTP 429 is retried (honouring `Retry-After`). Pending jobs store their `polling_url` so a restarted process polls the existing job instead of re-billing.
-- **SHA-256 `spec_hash` idempotency.** Each call computes `spec_hash = sha256(model + canonical payload)` with reference images hashed by content. If a `Ready` ledger row and verified on-disk file already match that hash, the cached plate is returned at `$0.00` extra spend. A per-hash lock prevents duplicate concurrent POSTs.
+- **Live billing is strictly opt-in.** Both runners default to offline mode unless `--live` is explicitly passed, and `--live` refuses to start without `BFL_API_KEY`. `run_bfl_production.py --smoke` caps a first live test at `$5` and one shot, `--check-credits` probes `GET /v1/credits` (`1 credit = $0.01 USD`) before sending any POST, and live runs automatically ignore prior mock dry-run rows in `credit_ledger.jsonl`.
+- **Thread-safe atomic integer micro-USD accounting.** `CreditCapLedger` enforces hard caps and in-flight pre-dispatch reservations (`reserve_budget` / `release_reservation`) under an internal `RLock` in exact integer micro-USD (`1 USD = 1,000,000 micro-USD`), preventing concurrent workers from overshooting the budget or tearing JSONL lines. `BFLClient` tracks per-session spend in integer micro-USD, releases reservations automatically when BFL rejects a POST (`HTTP 400/401/402/422`), retains charges on `SubmitUncertain`, and scrubs secrets recursively before writing JSONL, receipts, or `run_telemetry.json`.
+- **Submit-once POST, crash-safe resume & retry telemetry.** If a submit POST times out, the ledger writes `SubmitUncertain` and `run_bfl_production.py` blocks automatic resubmission until `--resubmit <SHOT_ID>` is explicitly confirmed. Only HTTP 429 is retried on submit (honoring `Retry-After`), while polling retries `429/502/503/504` with full-jitter backoff. Pending jobs persist `polling_url` so a restarted process resumes polling at `$0.00` extra POSTs, and `BFLClient.telemetry_snapshot()` exports exact retry, cache-hit, micro-USD savings, and resume diagnostics to `run_telemetry.json`.
+- **SHA-256 `spec_hash` idempotency.** Each call computes `spec_hash = sha256(model + canonical payload)` with reference images hashed by content. If a `Ready` ledger row and verified on-disk file already match that hash, the cached plate is returned at `$0.00` extra spend (saving `98.5%` on single-shot `flux-kontext-pro` continuity repairs). A per-hash lock prevents duplicate concurrent POSTs.
 - **Strict per-model OpenAPI schemas (verified against `api.bfl.ai/openapi.json` and `bfl.ai/pricing` on 2026-12-04):**
   - `flux-2-pro`: `width`/`height` multiples of 16 (`>= 64`, max 4 MP), `disable_pup: true`, `safety_tolerance` `0-5`, reference in `input_image`, billed at `$0.03` first MP + `$0.015` per additional MP + `$0.015/MP` per reference (`$0.105` for 1920x1088 with reference).
   - `flux-2-klein-9b`: `width`/`height` multiples of 16 (`>= 64`, max 4 MP), `safety_tolerance` `0-5`, reference in `input_image`, billed at `$0.015` first MP + `$0.002/MP` (`$0.025` for 1920x1088 with reference).
@@ -131,7 +131,7 @@ Honest boundary: payload columns measure exact API request compliance; fixture a
 5. **`src/editorial_export.py`**: Deterministic 24fps non-drop-frame SMPTE (`01:00:00:00`) exporter emitting CMX 3600 `.edl`, ASWF OpenTimelineIO `.otio` (`Timeline.1` + `Marker.2` + `A1` EBU R128 track + `bt709_luma` / `spec_hash` provenance), and RFC-4180 CRLF `.csv` shot sheets with formula-injection neutralization.
 6. **`src/assembler.py` & `src/master_qa.py`**: FFmpeg `1920x1080 @ 24fps` (`yuv420p`) + EBU R128 `-14.2 LUFS` mastering plan, `ffprobe`/`ebur128` verification, contact sheets, and `qa_report.json`.
 7. **`src/evaluator.py` & `src/comparison_grid.py`**: Hell-vs-Heaven spec evaluator, guarded Sharma (2005) CIEDE2000 + Gaussian Structural SSIM, and deterministic side-by-side PNG comparison grid exporter.
-8. **`web/`**: Static zero-key QC Workbench published on GitHub Pages with a 5-step **60-Second Judge Walkthrough**, side-by-side **Sequence Continuity Delta Table** (`CIELAB dE2000`, `BT.709`, `SSIM` badges), interactive drift gate simulation, integer micro-USD `$150` spend simulator with local cap-breach block test, and 1-click `.json` / `.edl` / `.otio` / `.csv` preview and download.
+8. **`web/`**: Static zero-key QC Workbench published on GitHub Pages with a 5-step **60-Second Judge Walkthrough**, side-by-side **Sequence Continuity Delta Table** (`CIELAB dE2000`, `BT.709`, `SSIM` badges), interactive drift gate simulation, **Before/After CIEDE2000 Repair & Production Reliability Telemetry** showcase (`98.5%` single-shot Kontext repair savings, 100% SHA-256 re-run cache hit, and 429 / Crash-Resume / `SubmitUncertain` fault trace), integer micro-USD `$150` spend simulator with local cap-breach block test, and 1-click `.json` / `.edl` / `.otio` / `.csv` preview and download.
 
 ---
 

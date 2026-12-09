@@ -110,6 +110,20 @@
           <div id="qc-delta-table" class="delta-table-wrap"></div>
         </section>
 
+        <section class="card col-12" id="card-reliability">
+          <div class="card-head">
+            <h2>Before/After CIEDE2000 Repair &amp; Production Reliability Telemetry</h2>
+            <div class="btn-group" role="tablist" aria-label="Reliability Telemetry Scenarios">
+              <button id="btn-rel-repair" class="action-btn primary" type="button">1-Shot Kontext Repair (98.5% Saved)</button>
+              <button id="btn-rel-cache" class="action-btn" type="button">SHA-256 Re-Run (100% Cached)</button>
+              <button id="btn-rel-fault" class="action-btn" type="button">429 + Crash-Resume &amp; Uncertain Guard</button>
+              <span class="pill pill-green" id="reliability-pill"></span>
+            </div>
+          </div>
+          <div id="reliability-before-after" class="ba-grid"></div>
+          <div id="reliability-telemetry" class="rel-telemetry"></div>
+        </section>
+
         <section class="card col-12" id="card-contact-sheet">
           <div class="card-head">
             <h2>Character &amp; Look Continuity Contact Sheet (16:9 Studio Babelsberg)</h2>
